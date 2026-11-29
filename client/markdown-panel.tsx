@@ -9,6 +9,7 @@ import { z } from "zod";
 import { readMarkdownInfo, readMarkdownPage, readMarkdownSource } from "../shared/contracts";
 import { findFormulas, lineOffsets, markdownParser } from "../shared/markdown-math";
 import { inlineReferenceLinks, markdownReferences } from "../shared/markdown-references";
+import { markdownSourceLocation } from "../shared/markdown-source-location";
 import { Control, ReadError, Toolbar, useFileGeneration } from "./controls";
 import { shouldReplaceAssistant } from "./assistant-turn";
 import { ExternalFileAction } from "./external-file";
@@ -135,17 +136,18 @@ export function MarkdownPanel(props: PluginFilePanelProps) {
   const defaultMode = sideBySide ? "split" : "preview";
   const [savedView, setTabState] = useTabState(props.tab, markdownTabState, { mode: null });
   const [selectedMode, setMode] = useState(savedView.mode);
-  const mode = selectedMode ?? (params.lineStart ? "source" : defaultMode);
+  const requestedLine = markdownSourceLocation(params.lineStart)?.first;
+  const mode = selectedMode ?? (requestedLine ? "source" : defaultMode);
   const split = mode === "split";
   useEffect(() => {
-    if (sideBySide && selectedMode === null && !params.lineStart) {
+    if (sideBySide && selectedMode === null && !requestedLine) {
       setMode("split");
       setTabState({ mode: "split" });
     }
-  }, [params.lineStart, selectedMode, setTabState, sideBySide]);
+  }, [requestedLine, selectedMode, setTabState, sideBySide]);
   const previewVisible = mode !== "source";
   const sourceVisible = mode === "source" || split;
-  const [visited, setVisited] = useState({ preview: !params.lineStart, source: !!params.lineStart });
+  const [visited, setVisited] = useState({ preview: !requestedLine, source: !!requestedLine });
   useEffect(() => {
     setVisited((current) => {
       const preview = current.preview || previewVisible;
@@ -154,7 +156,7 @@ export function MarkdownPanel(props: PluginFilePanelProps) {
     });
   }, [previewVisible, sourceVisible]);
   const [targetLine, setTargetLine] = useState(1);
-  const [sourceLine, setSourceLine] = useState(params.lineStart ?? 1);
+  const [sourceLine, setSourceLine] = useState(requestedLine ?? 1);
   const [flash, setFlash] = useState<LineRange | undefined>();
   const [sourceJump, setSourceJump] = useState<SourceJump>();
   const [flashOpacity] = useState(() => new Animated.Value(0));
@@ -162,7 +164,7 @@ export function MarkdownPanel(props: PluginFilePanelProps) {
   const defaultFamily = platform === "ios" ? "ui-monospace" : "monospace";
   const [codeFont, setCodeFont] = useState({ size: defaultCodeSize, family: defaultFamily, digitWidth: defaultCodeSize * 0.62 });
   const visibleLine = useRef(1);
-  const visibleSource = useRef(params.lineStart ?? 1);
+  const visibleSource = useRef(requestedLine ?? 1);
   const previewOffset = useRef(0);
   const sourceOffset = useRef(0);
   const sourceHeight = useRef(0);
@@ -223,17 +225,27 @@ export function MarkdownPanel(props: PluginFilePanelProps) {
     if (findOpen) hideFind();
     if (split) jumpToSource(line);
   }, [findOpen, hideFind, jumpToSource, platform, previewVisible, split]);
+  const infoQuery = useQuery({
+    queryKey: [...fileKey, "info"], queryFn: () => readInfo(target), staleTime: Infinity, gcTime: 30_000, retry: false,
+  });
+  const info = infoQuery.data;
+  const linkRange = markdownSourceLocation(params.lineStart, params.lineEnd, info?.lineCount);
+  const linkStart = linkRange?.first;
   const handledLocation = useRef<{ line: number; revision: number }>(undefined);
   useEffect(() => {
-    if (!params.lineStart) {
+    if (!linkStart) {
       handledLocation.current = undefined;
       return;
     }
-    if (handledLocation.current?.line === params.lineStart && handledLocation.current.revision === revision) return;
-    handledLocation.current = { line: params.lineStart, revision };
+    if (handledLocation.current?.line === linkStart && handledLocation.current.revision === revision) return;
+    handledLocation.current = { line: linkStart, revision };
+    beforeFind.current = undefined;
+    if (findOpen) hideFind();
+    if (pendingPreview.current?.find) pendingPreview.current = undefined;
+    nativePreviewJump.current = undefined;
     changeMode("source");
-    jumpToSource(params.lineStart, true);
-  }, [params.lineStart, revision, changeMode, jumpToSource]);
+    jumpToSource(linkStart, true);
+  }, [linkStart, revision, changeMode, findOpen, hideFind, jumpToSource]);
   useEffect(() => () => {
     clearTimeout(scrollRetryTimer.current);
     if (previewFrame.current !== undefined) cancelAnimationFrame(previewFrame.current);
@@ -247,10 +259,6 @@ export function MarkdownPanel(props: PluginFilePanelProps) {
     });
   }, [platform, defaultFamily]);
 
-  const infoQuery = useQuery({
-    queryKey: [...fileKey, "info"], queryFn: () => readInfo(target), staleTime: Infinity, gcTime: 30_000, retry: false,
-  });
-  const info = infoQuery.data;
   const preview = useInfiniteQuery({
     queryKey: [...fileKey, "preview", targetLine],
     queryFn: ({ pageParam }) => read({ ...target, ...pageParam }),
@@ -690,8 +698,8 @@ export function MarkdownPanel(props: PluginFilePanelProps) {
                   : source.hasNextPage ? <Control title={t("loadMore")} theme={theme} compact={compact} onPress={loadSource} /> : null}
                 renderItem={({ item }) => {
                   const flashing = !!flash && item.number >= flash.first && item.number <= flash.last;
-                  const linked = mode === "source" && params.lineStart !== undefined
-                    && item.number >= params.lineStart && item.number <= (params.lineEnd ?? params.lineStart);
+                  const linked = mode === "source" && linkRange
+                    && item.number >= linkRange.first && item.number <= linkRange.last;
                   const active = find.active?.line === item.number;
                   const matches = hitsByLine.get(item.number);
                   const backgroundColor = linked || active ? theme.colors.surface2 : theme.colors.surface0;

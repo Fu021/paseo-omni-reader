@@ -13,6 +13,7 @@ const documentReader = fileReader((props) =>
   props.file.extension === "xlsx" ? <WorksheetPanel {...props} /> : <OfficePanel {...props} />);
 const markdownReader = fileReader(MarkdownPanel);
 const defaultReader = { preferByDefault: true };
+const markdownNavigation = { handlesLineNavigation: true };
 
 export default function contribute(client: PluginClientContext) {
   const registrations = [
@@ -29,7 +30,7 @@ export default function contribute(client: PluginClientContext) {
     }),
     client.addFilePanel({
       id: "markdown", title: messages.message("markdown"), icon: "BookOpenText",
-      ...defaultReader, files: { extensions: markdownExtensions }, Component: markdownReader,
+      ...defaultReader, ...markdownNavigation, files: { extensions: markdownExtensions }, Component: markdownReader,
     }),
     registerAssistantReading(client),
   ];

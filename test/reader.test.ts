@@ -298,6 +298,28 @@ test("keeps native math as individual attachments and retains chat links", () =>
   assert.deepEqual(attachments, [{ image, tex: String.raw`\frac{a+b}{2}` }]);
 });
 
+test("keeps Markdown line links in enhanced chat messages on web and native", () => {
+  const links = [
+    "[history](/home/coder/paseo-omni-reader/AGENTS.md:19)",
+    "[bare](OVERVIEW.md:17)",
+    "[range](./OVERVIEW.md:17:2-21:8)",
+    "[Chinese](./docs/%E6%BD%AE%E6%B1%90%20notes.MD#L17C2-L23C5)",
+    "[parentheses](<./docs/notes.markdown(17,2-23,5)>)",
+    "[literal](./docs/notes.md%2817%29)",
+    "[file URL](file:///workspace/notes.md#L3-L11)",
+    "[website](https://example.test/notes.md#L17)",
+    "[heading](./notes.md#summary)",
+  ];
+  const text = `$x^2$ ${links.join(" · ")}`;
+  const spans = findFormulas(text);
+  const image = { uris: ["data:image/png;base64,aGVsbG8="], width: 45, height: 25, baseline: 17 };
+  for (const web of [true, false]) {
+    const [block] = readingBlocks(text, spans, new Map([[formulaKey(spans[0]), image]]), web, []);
+    assert.equal(block.kind, "markdown");
+    assert.ok(block.text.endsWith(links.join(" · ")));
+  }
+});
+
 test("workspace preview and external opening reject paths and symlinks outside the selected root", async () => {
   const folder = await mkdtemp(join(tmpdir(), "omni-path-"));
   const outside = await mkdtemp(join(tmpdir(), "omni-outside-"));

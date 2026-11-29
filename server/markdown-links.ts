@@ -1,16 +1,22 @@
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { parse, postprocess, preprocess } from "micromark";
 import { decodeString } from "micromark-util-decode-string";
+import { markdownExtensions } from "../shared/markdown-constants";
+
+const localLineSuffix = /(?::\d+(?::\d+)?(?:-\d+(?::\d+)?)?|\(\d+(?:,\d+)?(?:-\d+(?:,\d+)?)?\))$/;
+const bareMarkdownFile = new RegExp(`^[^:/?#]+\\.(?:${markdownExtensions.join("|")})$`, "i");
 
 function workspaceDestination(target: string, root: string, directory: string): string | undefined {
-  if (!target || /^(?:[a-z][a-z\d+.-]*:|[/\\~#?])/i.test(target)) return;
+  if (!target || /^[/\\~#?]/.test(target)) return;
   const hash = target.indexOf("#");
   const route = hash === -1 ? target : target.slice(0, hash);
   if (route.includes("?")) return;
-  const lines = /:\d+(?:-\d+|:\d+)?$/.exec(route)?.[0] ?? "";
+  const lines = localLineSuffix.exec(route)?.[0] ?? "";
+  const fileRoute = route.slice(0, route.length - lines.length);
+  if (/^[a-z][a-z\d+.-]*:/i.test(route) && !(lines.startsWith(":") && bareMarkdownFile.test(fileRoute))) return;
   let decoded: string;
   try {
-    decoded = decodeURIComponent(route.slice(0, route.length - lines.length));
+    decoded = decodeURIComponent(fileRoute);
   } catch {
     return;
   }

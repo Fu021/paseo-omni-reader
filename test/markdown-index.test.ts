@@ -8,8 +8,78 @@ import { loadMarkdownPage } from "../server/markdown-page";
 import { inlineReferenceLinks } from "../shared/markdown-references";
 import { readingBlocks } from "../shared/reading-blocks";
 import { markdownSearchPageSize } from "../shared/contracts";
+import { markdownSourceLocation } from "../shared/markdown-source-location";
 
 const literal = { matchCase: false, wholeWord: false, regex: false };
+
+test("keeps authored line and range links intact in nested Markdown previews", async (context) => {
+  const root = await mkdtemp(join(tmpdir(), "omni-line-links-"));
+  context.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, "notes"));
+  const path = "notes/INDEX.md";
+  const markup = [
+    "[single](OVERVIEW.md:17)",
+    "[column](OVERVIEW.md:17:2)",
+    "[range](OVERVIEW.md:17-21)",
+    "[columns](OVERVIEW.md:17:2-21:8)",
+    "[fragment](../docs/%E6%BD%AE%E6%B1%90%20notes.MD#L17C2-L23C5)",
+    "[parenthesized](<潮汐%20notes.markdown(17,2-23,5)>)",
+    "[encoded filename](OVERVIEW.md%2817%29)",
+    "[reference][appendix]",
+    "[external](https://example.test/OVERVIEW.md#L17)",
+    "[phone](tel:12345)",
+    "[anchor](#chapter)",
+    "[absolute](/tmp/OVERVIEW.md:17)",
+    "[outside](../../OVERVIEW.md:17)",
+    "",
+    "[appendix]: APPENDIX.MD:33-38",
+    "",
+    "```md",
+    "[example](OVERVIEW.md:17)",
+    "```",
+  ].join("\n");
+  await writeFile(join(root, path), markup);
+  const page = await loadMarkdownPage(root, path, 0);
+  assert.equal(page.markdown, markup
+    .replace("(OVERVIEW.md:17)", "(./notes/OVERVIEW.md:17)")
+    .replace("(OVERVIEW.md:17:2)", "(./notes/OVERVIEW.md:17:2)")
+    .replace("(OVERVIEW.md:17-21)", "(./notes/OVERVIEW.md:17-21)")
+    .replace("(OVERVIEW.md:17:2-21:8)", "(./notes/OVERVIEW.md:17:2-21:8)")
+    .replace("(../docs/", "(./docs/")
+    .replace("<潮汐", "<./notes/%E6%BD%AE%E6%B1%90")
+    .replace("(OVERVIEW.md%2817%29)", "(./notes/OVERVIEW.md%2817%29)")
+    .replace("]: APPENDIX.MD:33-38", "]: ./notes/APPENDIX.MD:33-38"));
+  const info = await loadMarkdownInfo(root, path);
+  assert.deepEqual(info.references, [{ label: "appendix", destination: "./notes/APPENDIX.MD:33-38" }]);
+});
+
+test("maps Markdown line links to a source range within the current file", async (context) => {
+  const root = await mkdtemp(join(tmpdir(), "omni-source-target-"));
+  context.after(() => rm(root, { recursive: true, force: true }));
+  const path = "潮汐 notes.MD";
+  const source = Array.from({ length: 520 }, (_, index) => `第 ${index + 1} 行`);
+  await writeFile(join(root, path), source.join("\r\n"));
+  const { lineCount } = await loadMarkdownInfo(root, path);
+  for (const [start, end, expected] of [
+    [1, undefined, { first: 1, last: 1 }],
+    [129, 132, { first: 129, last: 132 }],
+    [513, 525, { first: 513, last: 520 }],
+    [3_000, 4_000, { first: 520, last: 520 }],
+    [1e25, undefined, { first: 520, last: 520 }],
+    [132, 129, { first: 132, last: 132 }],
+  ] as const) {
+    const destination = markdownSourceLocation(start, end, lineCount);
+    assert.deepEqual(destination, expected);
+    const page = await loadMarkdownSource(root, path, destination.first, destination.last);
+    assert.equal(page.firstLine, expected.first);
+    assert.deepEqual(page.lines.map(({ text }) => text), source.slice(expected.first - 1, expected.last));
+  }
+  assert.equal(markdownSourceLocation(undefined, 17, lineCount), undefined);
+  assert.equal(markdownSourceLocation(0, undefined, lineCount), undefined);
+  assert.equal(markdownSourceLocation(1.2, undefined, lineCount), undefined);
+  assert.equal(markdownSourceLocation(Number.POSITIVE_INFINITY, undefined, lineCount), undefined);
+  assert.deepEqual(markdownSourceLocation(1e25), { first: Number.MAX_SAFE_INTEGER, last: Number.MAX_SAFE_INTEGER });
+});
 
 test("indexes authored UTF-8 lines, front matter, headings, and cross-page Markdown references", async (context) => {
   const root = await mkdtemp(join(tmpdir(), "omni-index-test-"));
