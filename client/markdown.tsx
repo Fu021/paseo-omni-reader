@@ -113,7 +113,7 @@ const CodeBlock = memo(function CodeBlock({ block, theme, compact }: {
         <Text selectable style={[
           codeFontStyle, { color: theme.colors.foreground },
           Platform.OS === "web" && ({ whiteSpace: "pre" } as TextStyle),
-        ]}><Syntax source={block.text} language={block.language} theme={theme} /></Text>
+        ]}><Syntax source={block.text} language={block.language} theme={theme} hostPalette={Platform.OS === "web"} codeFence /></Text>
       </ScrollView>
     </View>
   );

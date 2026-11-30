@@ -9,6 +9,7 @@ import { messageSchema } from "../shared/contracts";
 import { readerSettings } from "../shared/reader-settings";
 import { inlineMathMarker, readingBlocks, type InlineMath } from "../shared/reading-blocks";
 import { shareAndroidFile } from "../client/android-file-share";
+import { syntaxTokenKind, syntaxTokens, type SyntaxNode } from "../client/syntax-tokens";
 import { createPageRenderQueue } from "../client/page-render-queue";
 import { constrain, fitPagePosition, fitPages, jumpToPage, pageAt, pageBounds, visiblePages, zoomAt } from "../client/pdf-geometry";
 import { constrainGrid, panAndPinch, zoomAround, zoomGridScroll, type Contact, type Position } from "../client/viewport-geometry";
@@ -26,6 +27,80 @@ test("claims assistant messages only when Omni Reader can enhance them", () => {
   assert.equal(shouldReplaceAssistant("```ui\n$x^2$\n```"), false);
   assert.equal(shouldReplaceAssistant("| A | B |\n| --- | --- |\n| C | D |"), true);
   assert.equal(shouldReplaceAssistant("```ts\nconst price = '$a$';\n```"), true);
+});
+
+test("highlights Bash commands, shell transcripts, and common fence aliases", () => {
+  const code = "export NAME='潮汐'\nprintf '%s\\n' \"$NAME\" # comment";
+  const reply = ["Math: $x^2$.", "", "```{.Bash}", code, "```"].join("\n");
+  const block = readingBlocks(reply, findFormulas(reply), new Map()).find((item) => item.kind === "code");
+  assert.equal(block?.text, code);
+  const summarize = (nodes: SyntaxNode[]): string[] => nodes.flatMap((node) => {
+    if (node.type !== "element") return [];
+    const kind = syntaxTokenKind(node.properties.className);
+    const content = node.children.map((child) => child.type === "text" ? child.value : "").join("");
+    return [...(kind && content ? [`${kind}:${content}`] : []), ...summarize(node.children)];
+  });
+  const bash = summarize(syntaxTokens(code, block!.language)!);
+  for (const token of ["function:export", "variable:NAME", "string:'潮汐'", "variable:$NAME", "comment:# comment"]) {
+    assert.ok(bash.includes(token), `${token} missing from ${JSON.stringify(bash)}`);
+  }
+  const console = summarize(syntaxTokens("$ npm run test\nTest completed", "console")!);
+  assert.ok(console.includes("function:npm"));
+  assert.ok(!console.some((token) => token.includes("Test completed")));
+  for (const [language, source] of [
+    ["zsh", "echo $HOME"], ["pwsh", "Write-Host $env:HOME"], ["dockerfile", "FROM node:22"],
+    ["python3", "print('潮汐')"], ["toml", 'title = "潮汐"'], ["jsonc", '{ "name": "潮汐" // Notes\n}'],
+  ]) {
+    assert.ok(summarize(syntaxTokens(source, language)!).length, `${language} has no styled tokens`);
+  }
+  assert.equal(syntaxTokens(code, "unknown-language"), undefined);
+  assert.equal(syntaxTokens(code.repeat(1000), "bash"), undefined);
+});
+
+test("keeps multilingual code fence contents and applies syntax highlighting across common languages", () => {
+  const fixtures = [
+    ["js", 'const message = "你好";', "keyword", "const"],
+    ["language-TypeScript", 'const count: number = 42;', "keyword", "const"],
+    ["jsx", '<Greeting title="你好" />', "attribute", "title"],
+    ["tsx", '<Greeting title="你好" />', "attribute", "title"],
+    ["python", 'def greet():\n    return "你好"', "keyword", "def"],
+    ["rs", 'fn greet() -> &str { "你好" }', "keyword", "fn"],
+    ["golang", 'func greet() string { return "你好" }', "keyword", "func"],
+    ["c", 'int count = 42;', "keyword", "int"],
+    ["c++", 'namespace reader { int count = 42; }', "keyword", "namespace"],
+    ["c#", 'public string Greeting = "你好";', "keyword", "public"],
+    ["java", 'public class Reader { int count = 42; }', "keyword", "public"],
+    ["kotlin", 'val message = "你好"', "keyword", "val"],
+    ["swift", 'let message = "你好"', "keyword", "let"],
+    ["dart", 'final message = "你好";', "keyword", "final"],
+    ["ruby", 'def greet; "你好"; end', "keyword", "def"],
+    ["php", '<?php function greet() { return "你好"; }', "keyword", "function"],
+    ["lua", 'local message = "你好"', "keyword", "local"],
+    ["ex", 'defmodule Reader do\nend', "keyword", "defmodule"],
+    ["scala", 'val message = "你好"', "keyword", "val"],
+    ["sql", "SELECT name FROM documents;", "keyword", "SELECT"],
+    ["html", '<p title="你好">Hello</p>', "attribute", "title"],
+    ["css", '.reader { font-size: 16px; }', "property", "font-size"],
+    ["json", '{ "name": "你好" }', "property", '"name"'],
+    ["yaml", 'message: "你好"', "property", "message"],
+    ["diff", "-旧内容\n+新内容", "inserted", "新内容"],
+  ] as const;
+  const source = fixtures.map(([language, code]) => `~~~${language}\n${code}\n~~~`).join("\n\n");
+  const blocks = readingBlocks(source, findFormulas(source), new Map());
+  assert.equal(blocks.length, fixtures.length);
+  for (const [index, [language, code, expectedKind, expectedContent]] of fixtures.entries()) {
+    const block = blocks[index];
+    assert.deepEqual(block, { kind: "code", language, text: code });
+    const tokens = syntaxTokens(code, language);
+    assert.ok(tokens, `${language} has no registered grammar`);
+    const content = (nodes: SyntaxNode[]): string => nodes.map((node) =>
+      node.type === "text" ? node.value : node.type === "element" ? content(node.children) : "").join("");
+    const hasToken = (nodes: SyntaxNode[]): boolean => nodes.some((node) => node.type === "element" &&
+      ((syntaxTokenKind(node.properties.className) === expectedKind && content(node.children).includes(expectedContent))
+        || hasToken(node.children)));
+    assert.equal(content(tokens), code);
+    assert.ok(hasToken(tokens), `${language} must highlight ${expectedContent} as ${expectedKind}`);
+  }
 });
 
 test("keeps one projected reply with the original text throughout streaming", () => {

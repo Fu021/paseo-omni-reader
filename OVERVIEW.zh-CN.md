@@ -1,6 +1,6 @@
 # Omni Reader
 
-Omni Reader 为工作区中的 Markdown、PDF、Word、Excel 和 PowerPoint 提供只读预览。文件可按 Paseo 的「打开位置」设置在主面板或侧边打开。插件也会在流式助手回复中渲染 LaTeX。点击**还原原始回复**可切回 Paseo 的 Markdown。
+Omni Reader 为工作区中的 Markdown、PDF、Word、Excel 和 PowerPoint 提供只读预览。文件可按 Paseo 的「打开位置」设置在主面板或侧边打开。插件会在流式助手回复中渲染 LaTeX，并为回复和 Markdown 预览中的围栏代码块提供语法高亮，包括 Bash 和终端会话。点击**还原原始回复**可切回 Paseo 的 Markdown。
 
 守护进程和客户端均需 Paseo 0.17.5 或更新版本，支持浏览器、桌面客户端、iOS 和 Android。如果 Paseo 询问 Markdown 的打开方式，选择 Omni Reader 并记住。
 

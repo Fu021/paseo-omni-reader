@@ -1,18 +1,11 @@
 import { useMemo } from "react";
 import { Text, type TextStyle } from "react-native";
-import { refractor } from "refractor";
-import latex from "refractor/latex";
-import tsx from "refractor/tsx";
 import type { Theme } from "./controls";
-
-refractor.register(latex);
-refractor.register(tsx);
-
-type SyntaxNode = ReturnType<typeof refractor.highlight>["children"][number];
+import { syntaxTokenKind, syntaxTokens, type SyntaxNode } from "./syntax-tokens";
 
 export const codeFontStyle = { fontFamily: "monospace", fontSize: 13, lineHeight: 21 } as const;
 
-function tokenStyle(classes: unknown, colors: Theme["colors"], hostPalette: boolean): TextStyle | undefined {
+function sourceTokenStyle(classes: unknown, colors: Theme["colors"], hostPalette: boolean): TextStyle | undefined {
   if (!Array.isArray(classes)) return;
   const kind = classes[1];
   if (typeof kind !== "string") return;
@@ -34,25 +27,37 @@ function tokenStyle(classes: unknown, colors: Theme["colors"], hostPalette: bool
     kind === "class-name" || kind === "property") return { color: colors.accent };
 }
 
-function renderSyntax(nodes: readonly SyntaxNode[], colors: Theme["colors"], hostPalette: boolean): React.ReactNode {
+function codeTokenStyle(classes: unknown, colors: Theme["colors"], hostPalette: boolean): TextStyle | undefined {
+  const kind = syntaxTokenKind(classes);
+  if (!kind) return;
+  if (kind === "italic") return { fontStyle: "italic" };
+  if (kind === "bold") return { fontWeight: "700" };
+  const fallback = kind === "comment" || kind === "punctuation" || kind === "operator" ? colors.foregroundMuted
+    : kind === "string" || kind === "inserted" || kind === "regexp" ? colors.statusSuccess
+    : kind === "number" || kind === "literal" || kind === "variable" || kind === "escape" ? colors.statusWarning
+    : kind === "deleted" ? colors.statusDanger : colors.accent;
+  return {
+    color: hostPalette ? `var(--colors-syntax-${kind}, ${fallback})` : fallback,
+    ...(kind === "heading" ? { fontWeight: "700" } : {}),
+  };
+}
+
+function renderSyntax(nodes: readonly SyntaxNode[], styleFor: (classes: unknown) => TextStyle | undefined): React.ReactNode {
   return nodes.map((node, index) => {
     if (node.type === "text") return node.value;
     if (node.type === "element") {
-      return <Text key={index} style={tokenStyle(node.properties.className, colors, hostPalette)}>
-        {renderSyntax(node.children, colors, hostPalette)}
+      return <Text key={index} style={styleFor(node.properties.className)}>
+        {renderSyntax(node.children, styleFor)}
       </Text>;
     }
     return null;
   });
 }
 
-export function Syntax({ source, language, theme, hostPalette = false }: {
-  source: string; language: string; theme: Theme; hostPalette?: boolean;
+export function Syntax({ source, language, theme, hostPalette = false, codeFence = false }: {
+  source: string; language: string; theme: Theme; hostPalette?: boolean; codeFence?: boolean;
 }) {
-  const tokens = useMemo(() => {
-    const grammar = language.toLowerCase();
-    if (source.length > 32_768 || !grammar || !refractor.registered(grammar)) return undefined;
-    try { return refractor.highlight(source, grammar).children; } catch { return undefined; }
-  }, [source, language]);
-  return tokens ? renderSyntax(tokens, theme.colors, hostPalette) : source;
+  const tokens = useMemo(() => syntaxTokens(source, language), [source, language]);
+  const tokenStyle = codeFence ? codeTokenStyle : sourceTokenStyle;
+  return tokens ? renderSyntax(tokens, (classes) => tokenStyle(classes, theme.colors, hostPalette)) : source;
 }
