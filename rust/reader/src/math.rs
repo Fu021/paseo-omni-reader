@@ -37,6 +37,69 @@ impl FormulaBitmap {
     }
 }
 
+fn display_fraction(node: &mut ParseNode) {
+    let fraction = std::mem::replace(
+        node,
+        ParseNode::Styling {
+            mode: node.mode(),
+            style: StyleStr::Display,
+            body: Vec::new(),
+            loc: None,
+        },
+    );
+    if let ParseNode::Styling { body, .. } = node {
+        body.push(fraction);
+    }
+}
+
+fn style_array_fractions(nodes: &mut [ParseNode], promote: bool) -> bool {
+    let mut found = false;
+    for node in nodes {
+        match node {
+            ParseNode::GenFrac { has_bar_line: true, .. } => {
+                if promote {
+                    display_fraction(node);
+                }
+                found = true;
+            }
+            ParseNode::OrdGroup { body, .. } => found |= style_array_fractions(body, promote),
+            ParseNode::Styling { style: StyleStr::Text | StyleStr::Display, body, .. } => {
+                found |= style_array_fractions(body, false);
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+fn space_display_arrays(nodes: &mut [ParseNode]) -> bool {
+    let mut changed = false;
+    for node in nodes {
+        match node {
+            ParseNode::Array { body, arraystretch, add_jot, hskip_before_and_after: Some(true), .. } => {
+                let mut has_fraction = false;
+                for cell in body.iter_mut().flatten() {
+                    if let ParseNode::Styling { style, body, .. } = cell {
+                        has_fraction |= style_array_fractions(body, *style == StyleStr::Text);
+                    }
+                }
+                if has_fraction {
+                    *arraystretch = arraystretch.max(1.8);
+                    *add_jot = Some(true);
+                    changed = true;
+                }
+            }
+            ParseNode::OrdGroup { body, .. }
+            | ParseNode::LeftRight { body, .. }
+            | ParseNode::Styling { style: StyleStr::Display, body, .. } => {
+                changed |= space_display_arrays(body);
+            }
+            _ => {}
+        }
+    }
+    changed
+}
+
 #[wasm_bindgen(js_name = "renderFormula")]
 pub fn render_formula(
     tex: &str,
@@ -48,20 +111,8 @@ pub fn render_formula(
     let mut nodes = ratex_parser::parse(tex).ok()?;
     if !display {
         for node in &mut nodes {
-            if let ParseNode::GenFrac { mode, .. } = node {
-                let mode = *mode;
-                let fraction = std::mem::replace(
-                    node,
-                    ParseNode::Styling {
-                        mode,
-                        style: StyleStr::Display,
-                        body: Vec::new(),
-                        loc: None,
-                    },
-                );
-                if let ParseNode::Styling { body, .. } = node {
-                    body.push(fraction);
-                }
+            if matches!(node, ParseNode::GenFrac { .. }) {
+                display_fraction(node);
             }
         }
     }
@@ -88,42 +139,52 @@ pub fn render_formula(
                 }))
             }).collect()
         });
-        let layout = layout_with_fallback_metrics(&nodes, &options, Arc::new(metrics));
-        ratex_layout::validate_layout(&layout).ok()?;
-        let list = ratex_layout::to_display_list(&layout);
-        let em = if display { 22.0 } else { 30.0 };
-        let padding = if display { 2.2 } else { 2.5 };
-        let width = (list.width * em + 2.0 * padding).ceil() as u32;
-        let height = (list.total_height() * em + 2.0 * padding).ceil() as u32;
-        if list.items.is_empty() || width > 1150 || height > 325 || width * height > 170_000 {
-            return None;
-        }
-        let mut svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}"><g transform="translate({padding} {padding}) scale({em})">"#);
-        let mut math_fonts = HashMap::new();
-        for item in &list.items {
-            write_item(&mut svg, item, &mut math_fonts, fallback.as_ref())?;
-            if svg.len() > 400_000 {
+        let metrics = Arc::new(metrics);
+        let render = |nodes: &[ParseNode]| {
+            let layout = layout_with_fallback_metrics(nodes, &options, Arc::clone(&metrics));
+            ratex_layout::validate_layout(&layout).ok()?;
+            let list = ratex_layout::to_display_list(&layout);
+            let em = if display { 22.0 } else { 30.0 };
+            let padding = if display { 2.2 } else { 2.5 };
+            let width = (list.width * em + 2.0 * padding).ceil() as u32;
+            let height = (list.total_height() * em + 2.0 * padding).ceil() as u32;
+            if list.items.is_empty() || width > 1150 || height > 325 || width * height > 170_000 {
                 return None;
             }
-        }
-        svg.push_str("</g></svg>");
-        let vector = vector && svg.len() <= 70_000;
-        let bytes = if vector {
-            svg.into_bytes()
-        } else {
-            let density = (650_000.0 / f64::from(width * height)).sqrt().min(3.0) as f32;
-            let tree = usvg::Tree::from_str(&svg, &usvg::Options::default()).ok()?;
-            let mut pixels = tiny_skia::Pixmap::new(
-                (width as f32 * density) as u32, (height as f32 * density) as u32,
-            )?;
-            resvg::render(&tree, tiny_skia::Transform::from_scale(density, density), &mut pixels.as_mut());
-            let bytes = pixels.encode_png().ok()?;
-            if bytes.len() > 70_000 {
-                return None;
+            let mut svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}"><g transform="translate({padding} {padding}) scale({em})">"#);
+            let mut math_fonts = HashMap::new();
+            for item in &list.items {
+                write_item(&mut svg, item, &mut math_fonts, fallback.as_ref())?;
+                if svg.len() > 400_000 {
+                    return None;
+                }
             }
-            bytes
+            svg.push_str("</g></svg>");
+            let vector = vector && svg.len() <= 70_000;
+            let bytes = if vector {
+                svg.into_bytes()
+            } else {
+                let density = (650_000.0 / f64::from(width * height)).sqrt().min(3.0) as f32;
+                let tree = usvg::Tree::from_str(&svg, &usvg::Options::default()).ok()?;
+                let mut pixels = tiny_skia::Pixmap::new(
+                    (width as f32 * density) as u32, (height as f32 * density) as u32,
+                )?;
+                resvg::render(&tree, tiny_skia::Transform::from_scale(density, density), &mut pixels.as_mut());
+                let bytes = pixels.encode_png().ok()?;
+                if bytes.len() > 70_000 {
+                    return None;
+                }
+                bytes
+            };
+            Some(FormulaBitmap { width, height, baseline: list.height * em + padding, vector, bytes })
         };
-        Some(FormulaBitmap { width, height, baseline: list.height * em + padding, vector, bytes })
+        if display && tex.contains("\\begin") {
+            let mut spaced = nodes.clone();
+            if space_display_arrays(&mut spaced) {
+                return render(&spaced).or_else(|| render(&nodes));
+            }
+        }
+        render(&nodes)
     })
 }
 

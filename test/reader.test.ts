@@ -615,6 +615,45 @@ test("continues a long Markdown table without changing its source or the blocks 
   }
 });
 
+test("keeps fractions readable between the rules of a display array", async () => {
+  const tex = String.raw`\begin{array}{c|rrrrrrr|r}
+\text{基变量}&x_1&x_2&x_3&x_4&x_5&u_1&u_2&b\\ \hline
+x_1&1&0&\frac13&-\frac13&0&\frac13&0&\frac23\\
+u_2&0&0&\frac73&\frac23&0&-\frac23&1&\frac23\\
+x_2&0&1&\frac23&\frac43&-1&-\frac43&0&\frac13\\ \hline
+w&0&0&\frac73&\frac23&0&-\frac53&0&\frac23
+\end{array}`;
+  const column = String.raw`\begin{array}{c|r}
+\text{基变量}&b\\ \hline
+x_1&\frac13\\
+u_2&\frac73\\
+x_2&\frac23\\ \hline
+w&\frac53
+\end{array}`;
+  const engine = createEngine();
+  try {
+    const formulas = [tex, column, String.raw`\frac13`].map((tex) => ({ tex, display: true }));
+    const { images: [array, detail, fraction] } = await engine.dispatch({ kind: "math", color: "#dddddd", platform: "web", formulas });
+    assert.ok(array && detail && fraction);
+    const svg = (uri: string) => Buffer.from(uri.split(",")[1], "base64").toString("utf8");
+    const glyph = /<path [^>]*transform="translate\([\d.-]+ ([\d.-]+)\) scale\(([\d.]+) [^)]+\)" d="([^"]+)"/g;
+    const denominator = [...svg(fraction.uris[0]).matchAll(glyph)].at(-1);
+    assert.ok(denominator);
+    const denominators = [...svg(detail.uris[0]).matchAll(glyph)].filter((match) => match[3] === denominator[3]);
+    assert.equal(denominators.length, 4);
+    assert.ok(denominators.every((match) => match[2] === denominator[2]), "array denominators should match display fraction size");
+    const rows = [...new Set(denominators.map((match) => Number(match[1])))].sort((left, right) => left - right);
+    assert.equal(rows.length, 4);
+    assert.ok(rows.slice(1).every((row, index) => row - rows[index] >= 2.4), "fraction rows must leave at least 2.4 em between baselines");
+    assert.equal(array.height, detail.height);
+    const { images: [mobile] } = await engine.dispatch({ kind: "math", color: "#dddddd", platform: "ios", formulas: [formulas[0]] });
+    assert.match(mobile?.uris[0] ?? "", /^data:image\/png;base64,/);
+    assert.equal(mobile?.height, array.height);
+  } finally {
+    engine.stop();
+  }
+});
+
 test("renders formula pixels and selects pages in a PDF larger than 1 MiB using the packaged worker", async () => {
   const folder = await mkdtemp(join(tmpdir(), "omni-render-"));
   const engine = createEngine();
