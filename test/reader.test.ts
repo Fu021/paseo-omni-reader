@@ -213,6 +213,51 @@ test("recognizes each completed formula in a streamed reply and keeps its source
   assert.equal(findFormulas(next + "\n````").at(-1)?.tex, "z=4\n```");
 });
 
+test("renders formulas in Markdown link labels without consuming link destinations, titles, or code", () => {
+  const source = [
+    String.raw`> **系数**：\(x_{\text{左}}\)，[$x^2$](<./核对($raw$).md> '$标题$')`,
+    "",
+    '<span title="$hidden$">$y^2$</span>',
+    "",
+    '``literal `$z$` `` and $k=1$.',
+    "",
+    "[见 $w^2$][proof]",
+    "",
+    '[proof]: <./历史($unused$).md> "Price $5"',
+    "",
+    "URL <https://example.test/$opaque$> then $v^2$",
+  ].join("\r\n");
+  const spans = findFormulas(source);
+  assert.deepEqual(spans.map(formulaKey), [String.raw`inline:x_{\text{左}}`, "inline:x^2", "inline:y^2", "inline:k=1", "inline:w^2", "inline:v^2"]);
+
+  const image = { uris: ["data:image/png;base64,AA=="], width: 24, height: 18 };
+  const [block] = readingBlocks(source, spans, new Map(spans.map((span) => [formulaKey(span), image])), true);
+  assert.equal(block.kind, "markdown");
+  const children = markdownParser.parse(block.text, {}).flatMap((token) => token.children ?? []);
+  assert.equal(children.filter(({ type }) => type === "image").length, spans.length);
+  assert.deepEqual(children.filter(({ type }) => type === "link_open").map((token) => [
+    decodeURI(String(token.attrGet("href") ?? "")), token.attrGet("title"),
+  ]), [
+    ["./核对($raw$).md", "$标题$"], ["./历史($unused$).md", "Price $5"], ["https://example.test/$opaque$", null],
+  ]);
+  assert.ok(children.some(({ type, content }) => type === "code_inline" && content.includes("`$z$`")));
+  assert.ok(children.some(({ type, content }) => type === "html_inline" && content === '<span title="$hidden$">'));
+});
+
+test("waits for a full tilde fence in CRLF Markdown and keeps escaped delimiters literal", () => {
+  const prose = String.raw`金额 \$20.50，转义 \\(y^2\\)，正文 \(\text{金额 \$1}\)，写成 $a\$b$。`;
+  const tex = String.raw`\begin{gathered}a^2\\b^2\end{gathered}`;
+  const open = [prose, "", "~~~~ Math  ", tex].join("\r\n");
+  const inline = [String.raw`inline:\text{金额 \$1}`, String.raw`inline:a\$b`];
+  assert.deepEqual(findFormulas(`${open}\r\n~~~`).map(formulaKey), inline);
+
+  const closed = [open, "~~~~~", "", "~~~text", "$literal$", "~~~"].join("\r\n");
+  const spans = findFormulas(closed);
+  assert.deepEqual(spans.map(formulaKey), [...inline, `display:${tex}`]);
+  assert.equal(spans[2].block, true);
+  assert.equal(closed.slice(spans[2].start, spans[2].end), `~~~~ Math  \r\n${tex}\r\n~~~~~\r\n`);
+});
+
 test("keeps multiline inline formulas with surrounding list text and standalone formulas as blocks", () => {
   const list = String.raw`1. 固定乘子，求本轮的
    \(x_k\)
@@ -702,6 +747,80 @@ test("keeps tall arrays renderable when extra spacing would exceed the formula b
     assert.deepEqual(fallback, compact);
     assert.equal(tooTall, null);
     assert.equal(tooWide, null);
+  } finally {
+    engine.stop();
+  }
+});
+
+test("keeps empty array cells aligned with a one-sided delimiter and preserves dashed rules", async () => {
+  const cells = String.raw`\left.\begin{array}{rl|r}
+a&=\frac12&\\
+b&&-\frac23\\[0.2em]
+&\frac13&0
+\end{array}\right`;
+  const dashed = String.raw`\begin{array}{c:r}\frac12&\frac34\\\hdashline -\frac56&\frac78\end{array}`;
+  const solid = dashed.replace("{c:r}", "{c|r}").replace("\\hdashline", "\\hline");
+  const engine = createEngine();
+  try {
+    const formulas = [`${cells}\\}`, `${cells}.`, dashed, solid].map((tex) => ({ tex, display: true }));
+    const { images: [brace, invisible, dashedRule, solidRule] } = await engine.dispatch({
+      kind: "math", color: "#dddddd", platform: "web", formulas,
+    });
+    assert.ok(brace && invisible && dashedRule && solidRule);
+    assert.ok(brace.width > invisible.width);
+    assert.equal(brace.height, invisible.height);
+    assert.equal(brace.baseline, invisible.baseline);
+    assert.deepEqual([dashedRule.width, dashedRule.height, dashedRule.baseline], [solidRule.width, solidRule.height, solidRule.baseline]);
+    assert.match(Buffer.from(dashedRule.uris[0].split(",")[1], "base64").toString(), /<line [^>]+stroke-dasharray=/);
+    assert.doesNotMatch(Buffer.from(solidRule.uris[0].split(",")[1], "base64").toString(), /stroke-dasharray=/);
+  } finally {
+    engine.stop();
+  }
+});
+
+test("preserves TeX comments, escaped percent signs, and compact binomial arrays", async () => {
+  const row = String.raw`\begin{darray}{l|r}\text{折扣 25\% \& 税率}&\frac12`;
+  const uncommented = row + String.raw` \\\hline b&\frac23\end{darray}`;
+  const commented = row + String.raw` % ignored & \\ \end{not-an-array}` + "\n" + String.raw`\\\hline b&\frac23\end{darray}`;
+  const binomials = String.raw`\begin{array}{r|c}1&\binom32\\\hline 2&\binom43\end{array}`;
+  const engine = createEngine();
+  try {
+    const formulas = [commented, uncommented, uncommented.replaceAll("\\frac", "\\dfrac"), binomials, `\\textstyle${binomials}`]
+      .map((tex) => ({ tex, display: true }));
+    const { images: [comment, plain, explicit, compact, text] } = await engine.dispatch({
+      kind: "math", color: "#dddddd", platform: "web", formulas,
+    });
+    assert.ok(plain && compact);
+    assert.deepEqual(comment, plain);
+    assert.deepEqual(explicit, plain);
+    assert.deepEqual(compact, text);
+  } finally {
+    engine.stop();
+  }
+});
+
+test("renders aligned equations around an invalid array in a mixed formula batch", async () => {
+  const samples = [
+    String.raw`\begin{aligned}x_{\text{左}}&=\frac12 && \text{when } x\ge0\\[0.25em] y&=-\frac12 && \text{其余}\end{aligned}`,
+    String.raw`\begin{array}{r}\frac12 & \frac34\end{aligned}`,
+    String.raw`\begin{alignedat}{2} a&=\frac12 &\quad b&=\frac23\\ c&=\sqrt2 & d&=\sqrt3\end{alignedat}`,
+    String.raw`\begin{gathered}\sum_{\substack{i>0\\j<0}}a_{ij}\\\text{合计}\end{gathered}`,
+  ];
+  const engine = createEngine();
+  try {
+    const formulas = samples.map((tex) => ({ tex, display: true }));
+    const { images: web } = await engine.dispatch({ kind: "math", color: "#dddddd", platform: "web", formulas });
+    const { images: mobile } = await engine.dispatch({ kind: "math", color: "#dddddd", platform: "ios", formulas });
+    assert.equal(web[1], null);
+    assert.equal(mobile[1], null);
+    for (const index of [0, 2, 3]) {
+      const svg = web[index];
+      const bitmap = mobile[index];
+      assert.ok(svg && bitmap, samples[index]);
+      assert.match(svg.uris[0], /^data:image\/svg\+xml;base64,/);
+      assert.match(bitmap.uris[0], /^data:image\/png;base64,/);
+      assert.deepEqual([bitmap.width, bitmap.height, bitmap.baseline], [svg.width, svg.height, svg.baseline]);
+    }
   } finally {
     engine.stop();
   }
