@@ -654,6 +654,81 @@ w&\frac53
   }
 });
 
+test("preserves delimiters, explicit fraction styles, and compact matrices in LaTeX arrays", async () => {
+  const bracketed = String.raw`\left[\begin{array}{r|c}
+a_{\text{初}}&{\frac{\sqrt[3]{2}}{3}}\\[0.7em] \hline\hline
+-b&\frac{1+\frac12}{3}
+\end{array}\right]`;
+  const array = (fraction: string) => String.raw`\begin{array}{c}${fraction}13\\${fraction}23\end{array}`;
+  const matrix = String.raw`\begin{smallmatrix}\frac13\\\frac23\end{smallmatrix}`;
+  const engine = createEngine();
+  try {
+    const formulas = [
+      bracketed, String.raw`\textstyle${bracketed}`, array("\\frac"), array("\\dfrac"), array("\\tfrac"),
+      matrix, String.raw`\textstyle${matrix}`,
+    ].map((tex) => ({ tex, display: true }));
+    const { images: [roomy, compact, automatic, display, text, small, smallInText] } = await engine.dispatch({
+      kind: "math", color: "#dddddd", platform: "web", formulas,
+    });
+    assert.ok(roomy && compact && automatic && display && text && small && smallInText);
+    assert.ok(roomy.height > compact.height);
+    const svg = (uri: string) => Buffer.from(uri.split(",")[1], "base64").toString("utf8");
+    const rules = [...svg(roomy.uris[0]).matchAll(/<line x1="([\d.]+)" y1="([\d.]+)" x2="([\d.]+)" y2="\2"/g)]
+      .filter(([, left, , right]) => Number(right) - Number(left) > 4);
+    assert.equal(rules.length, 2);
+    assert.ok(Number(rules[1][2]) > Number(rules[0][2]));
+    assert.deepEqual(automatic, display);
+    assert.ok(text.width < automatic.width);
+    assert.match(svg(text.uris[0]), /scale\(0\.00070000 -0\.00070000\)/);
+    assert.deepEqual(small, smallInText);
+  } finally {
+    engine.stop();
+  }
+});
+
+test("keeps tall arrays renderable when extra spacing would exceed the formula budget", async () => {
+  const array = (row: string, rows: number) => String.raw`\begin{array}{c}${Array<string>(rows).fill(row).join("\\\\")}\end{array}`;
+  const fraction = String.raw`\frac13`;
+  const tall = array(fraction, 8);
+  const engine = createEngine();
+  try {
+    const formulas = [
+      tall, String.raw`\textstyle${tall}`, array(fraction, 16), array("1".repeat(120), 1),
+    ].map((tex) => ({ tex, display: true }));
+    const { images: [fallback, compact, tooTall, tooWide] } = await engine.dispatch({
+      kind: "math", color: "#dddddd", platform: "web", formulas,
+    });
+    assert.ok(compact);
+    assert.deepEqual(fallback, compact);
+    assert.equal(tooTall, null);
+    assert.equal(tooWide, null);
+  } finally {
+    engine.stop();
+  }
+});
+
+test("renders Chinese labels in nested scripts, braces, and annotated arrows", async () => {
+  const samples = [
+    String.raw`\underbrace{\frac{\text{有效}^{\text{上}}}{x_{\text{下}}}}_{\text{观测}}\xrightarrow[\text{回退}]{\text{收敛}}\begin{cases}1&x\ge0\\-1&x<0\end{cases}`,
+    String.raw`\sqrt[\text{阶}]{\frac{\sum_{i_{\text{起}}}^{n_{\text{止}}} x_i}{n}}\overset{\text{充分}}{\Longrightarrow}x_{\text{均值}}>0`,
+  ];
+  const engine = createEngine();
+  try {
+    const formulas = samples.map((tex) => ({ tex, display: true }));
+    const { images: web } = await engine.dispatch({ kind: "math", color: "#dddddd", platform: "web", formulas });
+    const { images: android } = await engine.dispatch({ kind: "math", color: "#dddddd", platform: "android", formulas });
+    for (const [index, image] of web.entries()) {
+      const bitmap = android[index];
+      assert.ok(image && bitmap);
+      assert.match(image.uris[0], /^data:image\/svg\+xml;base64,/);
+      assert.match(bitmap.uris[0], /^data:image\/png;base64,/);
+      assert.deepEqual([bitmap.width, bitmap.height, bitmap.baseline], [image.width, image.height, image.baseline]);
+    }
+  } finally {
+    engine.stop();
+  }
+});
+
 test("renders formula pixels and selects pages in a PDF larger than 1 MiB using the packaged worker", async () => {
   const folder = await mkdtemp(join(tmpdir(), "omni-render-"));
   const engine = createEngine();
