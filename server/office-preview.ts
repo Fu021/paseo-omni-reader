@@ -3,13 +3,13 @@ import { extname, join } from "node:path";
 import { DOMParser, onErrorStopParsing } from "@xmldom/xmldom";
 import { fromBufferPromise } from "yauzl";
 import { pagedOfficeExtensions, type MarkdownSearchOptions } from "../shared/contracts";
+import { pagedOfficeFileLimit } from "../shared/file-limits";
 import type { createEngine } from "./engine";
 import { officeDirectory } from "./office-location";
 import { withWorkspaceFile } from "./workspace-file";
 import type { EngineResults } from "./worker-protocol";
 
-const maxOfficeBytes = 24 * 1024 * 1024;
-const maxPreviewBytes = 32 * 1024 * 1024;
+const maxPreviewBytes = 64 * 1024 * 1024;
 const documentPart = { docx: "word/document.xml", pptx: "ppt/presentation.xml" };
 const relationshipNamespace = "http://schemas.openxmlformats.org/package/2006/relationships";
 const externalOrActivePart = /(?:^|\/)(?:activeX|externalLinks|oleObject[^/]*|vbaProject\.bin)(?:\/|$)/i;
@@ -120,7 +120,7 @@ export function createOfficePreview(engine: ReturnType<typeof createEngine>) {
       if (!output || lifetime.signal.aborted) return output;
       cached.set(key, output);
       cachedBytes += output.byteLength;
-      while (cached.size > 4 || cachedBytes > 48 * 1024 * 1024) {
+      while (cached.size > 4 || cachedBytes > maxPreviewBytes) {
         const oldest = cached.entries().next().value;
         if (!oldest) break;
         cachedBytes -= oldest[1].byteLength;
@@ -137,7 +137,7 @@ export function createOfficePreview(engine: ReturnType<typeof createEngine>) {
     const extension = extname(path).slice(1).toLowerCase();
     if (!pagedOfficeExtensions.includes(extension)) return Promise.resolve({ key: "", data: null });
     return withWorkspaceFile(root, path, pagedOfficeExtensions, async (file, size, revision) => {
-      if (size > maxOfficeBytes) throw new Error("Document exceeds the preview limit.");
+      if (size > pagedOfficeFileLimit) throw new Error("Document exceeds the preview limit.");
       const key = JSON.stringify([root, path, revision]);
       return { key, data: await load(key, () => file.readFile(), extension) };
     });

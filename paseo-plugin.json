@@ -1,7 +1,7 @@
 {
   "id": "paseo-omni-reader",
   "name": "Omni Reader",
-  "description": "Read streaming LaTeX, preview workspace documents and spreadsheets, and zoom and pan PDFs in Paseo.",
+  "description": "Read LaTeX in live replies and preview Markdown, PDF, and Office files in Paseo.",
   "icon": "assets/icon.png",
   "media": [
     "assets/cover-en.png",
@@ -11,7 +11,7 @@
   "translations": {
     "zh-CN": {
       "name": "Omni Reader",
-      "description": "在 Paseo 中流式阅读 LaTeX，预览工作区文档与表格，缩放和平移 PDF。"
+      "description": "在 Paseo 中阅读流式回复里的 LaTeX，预览 Markdown、PDF 和 Office 文件。"
     }
   },
   "requirements": { "paseo": ">=0.17.5" },

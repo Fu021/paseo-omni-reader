@@ -128,7 +128,7 @@ export function ReadError({ theme, label, error, retry, onRetry, compact }: {
 }) {
   const { t } = useTranslation(messages);
   const message = error instanceof Error ? error.message : "";
-  const detail = message.includes("128 MiB reader limit") ? t("pdfTooLarge")
+  const detail = message.includes("PDF exceeds the preview limit") ? t("pdfTooLarge")
     : message.includes("Document exceeds the preview limit") ? t("documentTooLarge")
     : message.includes("supports UTF-8") ? t("textEncoding")
     : message.includes("File changed") || message.includes("File ended") ? t("fileChanged")

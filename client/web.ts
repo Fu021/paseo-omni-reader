@@ -2,6 +2,8 @@ import type { ViewStyle } from "react-native";
 import { formulaImageUri } from "../shared/contracts";
 import { formulaTitlePattern, formulaTitlePrefix } from "../shared/markdown-math";
 import { inlineMathReferenceFontSize, type InlineMath } from "../shared/reading-blocks";
+import { editableFindShortcut, matchesModifier, matchesShortcut, shortcutModifier,
+  type KeyboardShortcut, type ReaderShortcuts } from "../shared/reader-shortcuts";
 import type { Theme } from "./controls";
 import type { Contact, Point } from "./viewport-geometry";
 
@@ -48,24 +50,34 @@ export function bindMarkdownAnchors(node: unknown, onAnchor: (href: string) => b
   return () => node.removeEventListener("click", intercept, true);
 }
 
-export function bindReaderFind(node: unknown, testID: string, actions: {
+const editable = "input, textarea, select, [contenteditable]:not([contenteditable=false]), [role=textbox]";
+const interactive = `${editable}, button, [role=button], [role=slider], a[href], [role=menu]`;
+
+export function bindReaderFind(node: unknown, testID: string, shortcuts: () => ReaderShortcuts, actions: {
   open: () => void; close: () => void; move: (step: number) => void; isOpen: () => boolean;
   focusReader?: () => void;
 }) {
   if (!(node instanceof HTMLElement)) return;
   const keydown = (event: KeyboardEvent) => {
-    if (event.isComposing || event.altKey) return;
+    if (event.defaultPrevented || event.isComposing) return;
     const focus = document.activeElement;
     const inReader = node.contains(focus);
     const inFind = !!focus?.closest(`[data-testid="${testID}"]`) && inReader;
-    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === "f"
-      && (inReader || node.matches(":hover"))) actions.open();
-    else if (inReader && actions.isOpen() && event.key === "Escape" && !focus?.closest('[role="menu"]')) {
+    const editing = !!focus?.closest(editable);
+    const keys = shortcuts();
+    const dialog = focus?.closest('[role="dialog"][aria-modal="true"]');
+    if (focus?.closest('[role="menu"]') || dialog && !dialog.contains(node)) return;
+    if (inFind && focus instanceof HTMLInputElement && editableFindShortcut(event) &&
+      (matchesShortcut(event, keys, "nextMatch") || matchesShortcut(event, keys, "previousMatch"))) {
+      actions.move(matchesShortcut(event, keys, "previousMatch") ? -1 : 1);
+    } else if (inReader && actions.isOpen() && (!editing || inFind && editableFindShortcut(event)) &&
+      matchesShortcut(event, keys, "closeFind")) {
       actions.close();
       if (actions.focusReader) actions.focusReader();
       else node.focus({ preventScroll: true });
-    }
-    else if (inFind && event.key === "Enter" && focus instanceof HTMLInputElement) actions.move(event.shiftKey ? -1 : 1);
+    } else if ((inReader || node.matches(":hover")) && (!editing || inFind && editableFindShortcut(event)) &&
+      (!(event.key === " " || event.key === "Enter") || !focus?.closest(interactive)) &&
+      matchesShortcut(event, keys, "find")) actions.open();
     else return;
     event.preventDefault();
     event.stopPropagation();
@@ -110,8 +122,8 @@ function viewportPoint(node: HTMLElement, event: { clientX: number; clientY: num
   return { x: event.clientX - left, y: event.clientY - top };
 }
 
-function zoomFromWheel(node: HTMLElement, event: WheelEvent, zoom: WebZoomActions["zoom"]) {
-  if (!event.ctrlKey && !event.metaKey) return false;
+function zoomFromWheel(node: HTMLElement, event: WheelEvent, zoom: WebZoomActions["zoom"], shortcuts: ReaderShortcuts) {
+  if (!matchesModifier(event, shortcuts, "wheelZoom")) return false;
   event.preventDefault();
   event.stopPropagation();
   const units = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? node.clientHeight : 1;
@@ -120,46 +132,86 @@ function zoomFromWheel(node: HTMLElement, event: WheelEvent, zoom: WebZoomAction
   return true;
 }
 
-function bindReaderZoomKeys(node: HTMLElement, actions: WebZoomActions, signal: AbortSignal) {
+function bindReaderZoomKeys(node: HTMLElement, actions: WebZoomActions, shortcuts: () => ReaderShortcuts, signal: AbortSignal) {
   node.ownerDocument.defaultView?.addEventListener("keydown", (event) => {
-    if (event.defaultPrevented || event.altKey || event.isComposing) return;
-    const modified = event.ctrlKey || event.metaKey;
+    if (event.defaultPrevented || event.isComposing) return;
+    const modified = event.ctrlKey || event.metaKey || event.altKey;
     const target = event.target;
-    if (target instanceof Element && target.closest("input,textarea,[contenteditable=true],[role=textbox]")) return;
-    if (target !== node && !(modified && (node.contains(node.ownerDocument.activeElement) || node.matches(":hover")))) return;
-    switch (event.key) {
-      case "+": case "=": actions.zoom(1.25); break;
-      case "-": actions.zoom(1 / 1.25); break;
-      case "0": actions.fit(); break;
-      default: return;
+    if (target instanceof Element) {
+      const dialog = target.closest('[role=dialog][aria-modal=true]');
+      if (target.closest(`${editable}, [role=slider], [role=menu]`) || dialog && !dialog.contains(node)) return;
     }
+    if (target !== node && !(modified && (node.contains(node.ownerDocument.activeElement) || node.matches(":hover")))) return;
+    const keys = shortcuts();
+    if (matchesShortcut(event, keys, "zoomIn")) actions.zoom(1.25);
+    else if (matchesShortcut(event, keys, "zoomOut")) actions.zoom(1 / 1.25);
+    else if (matchesShortcut(event, keys, "resetZoom")) actions.fit();
+    else return;
     event.preventDefault();
     event.stopPropagation();
   }, { capture: true, signal });
 }
 
-function bindReaderScrollKeys(node: HTMLElement, scroll: (delta: Point) => void, signal: AbortSignal) {
+const scrollKeys = { panLeft: { x: -48, y: 0 }, panRight: { x: 48, y: 0 },
+  panUp: { x: 0, y: -48 }, panDown: { x: 0, y: 48 } };
+
+function bindReaderScrollKeys(node: HTMLElement, scroll: (delta: Point) => void, shortcuts: () => ReaderShortcuts, signal: AbortSignal) {
   node.addEventListener("keydown", (event) => {
-    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey ||
-      event.shiftKey || event.isComposing || event.target !== node) return;
-    switch (event.key) {
-      case "ArrowLeft": scroll({ x: -48, y: 0 }); break;
-      case "ArrowRight": scroll({ x: 48, y: 0 }); break;
-      case "ArrowUp": scroll({ x: 0, y: -48 }); break;
-      case "ArrowDown": scroll({ x: 0, y: 48 }); break;
-      case "PageUp": scroll({ x: 0, y: -node.clientHeight * 0.9 }); break;
-      case "PageDown": scroll({ x: 0, y: node.clientHeight * 0.9 }); break;
-      default: return;
-    }
+    if (event.defaultPrevented || event.isComposing || event.target !== node) return;
+    const keys = shortcuts();
+    const deltas = { ...scrollKeys, scrollPageUp: { x: 0, y: -node.clientHeight * 0.9 },
+      scrollPageDown: { x: 0, y: node.clientHeight * 0.9 } };
+    const action = (Object.keys(deltas) as (keyof typeof deltas)[]).find((key) => matchesShortcut(event, keys, key));
+    if (!action) return;
+    scroll(deltas[action]);
     event.preventDefault();
     event.stopPropagation();
   }, { signal });
+}
+
+function bindForcePan(node: HTMLElement, shortcuts: () => ReaderShortcuts, signal: AbortSignal,
+  cursor: (forced: boolean, pointer?: PointerEvent) => void) {
+  let spaceHeld = false;
+  let pointer: PointerEvent | undefined;
+  const active = (event: PointerEvent | KeyboardEvent) => matchesModifier(event, shortcuts(), "forcePan", spaceHeld);
+  const key = (event: KeyboardEvent) => {
+    if (event.key === " ") {
+      if (event.type === "keyup") spaceHeld = false;
+      else if (!event.defaultPrevented && !event.isComposing && shortcutModifier(shortcuts(), "forcePan") === "Space" &&
+        !(event.target instanceof Element && event.target.closest(interactive)) &&
+        (event.target === node || !!pointer && node.matches(":hover")) &&
+        matchesModifier(event, shortcuts(), "forcePan", true)) {
+        spaceHeld = true;
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    }
+    if (pointer) cursor(active(event), pointer);
+  };
+  const options = { capture: true, signal };
+  node.ownerDocument.defaultView?.addEventListener("keydown", key, options);
+  node.ownerDocument.defaultView?.addEventListener("keyup", key, options);
+  node.ownerDocument.defaultView?.addEventListener("blur", () => {
+    spaceHeld = false;
+    pointer = undefined;
+    cursor(false);
+  }, { signal });
+  node.addEventListener("pointerleave", () => {
+    pointer = undefined;
+    cursor(false);
+  }, { signal });
+  return (event: PointerEvent) => {
+    if (event.pointerType !== "mouse") return false;
+    pointer = event;
+    return active(event);
+  };
 }
 
 export function bindWorksheetGrid(node: unknown, actions: {
   open: (point: Point) => boolean;
   dragMode: () => boolean;
   zoom: (factor: number | undefined, anchor: Point, scroll: Point) => void;
+  shortcuts: () => ReaderShortcuts;
 }) {
   if (!(node instanceof HTMLElement)) return;
   const listeners = new AbortController();
@@ -169,21 +221,29 @@ export function bindWorksheetGrid(node: unknown, actions: {
   if (!horizontal || !vertical) return;
   const changeZoom = (factor: number | undefined, anchor = { x: node.clientWidth / 2, y: node.clientHeight / 2 }) =>
     actions.zoom(factor, anchor, { x: horizontal.scrollLeft, y: vertical.scrollTop });
-  let drag: { id: number; origin: Point; scroll: Point; cursor: string } | undefined;
+  let drag: { id: number; origin: Point; scroll: Point } | undefined;
+  const updateCursor = (forced: boolean) => {
+    node.style.cursor = drag ? "grabbing" : forced || actions.dragMode() ? "grab" : "";
+  };
+  const forcePan = bindForcePan(node, actions.shortcuts, listeners.signal, updateCursor);
   const endDrag = (event?: PointerEvent) => {
     if (!drag || event && event.pointerId !== drag.id) return;
-    const { id, cursor } = drag;
+    const { id } = drag;
     drag = undefined;
-    node.style.cursor = cursor;
+    updateCursor(event ? forcePan(event) : false);
     if (node.hasPointerCapture(id)) node.releasePointerCapture(id);
   };
   const contextMenu = (event: MouseEvent) => {
+    if (drag && event.button !== 2) {
+      event.preventDefault();
+      return;
+    }
     if (!actions.open(viewportPoint(node, event))) return;
     event.preventDefault();
     event.stopPropagation();
   };
   const wheel = (event: WheelEvent) => {
-    if (zoomFromWheel(node, event, changeZoom) || !(event.target instanceof Element) ||
+    if (zoomFromWheel(node, event, changeZoom, actions.shortcuts()) || event.ctrlKey || event.metaKey || !(event.target instanceof Element) ||
       !event.target.closest('[data-testid^="omni-worksheet-frozen-"]')) return;
     const before = { x: horizontal.scrollLeft, y: vertical.scrollTop };
     const shift = event.shiftKey && !event.deltaX;
@@ -196,18 +256,20 @@ export function bindWorksheetGrid(node: unknown, actions: {
   node.addEventListener("contextmenu", contextMenu, { ...options, capture: true });
   node.addEventListener("wheel", wheel, { ...options, passive: false });
   node.addEventListener("pointerdown", (event) => {
-    if (drag || event.pointerType !== "mouse" || !(event.target instanceof Element)) return;
+    if (drag || event.pointerType !== "mouse" || !(event.target instanceof Element) || event.target.closest(interactive)) return;
     const text = event.target.closest("[data-worksheet-cell-text]");
-    if (event.button !== 1 && (event.button !== 0 || event.ctrlKey)) return;
+    const forced = forcePan(event);
+    if (event.button !== 1 && (event.button !== 0 || event.ctrlKey && !forced)) return;
     node.focus({ preventScroll: true });
-    if (event.button === 0 && text && !actions.dragMode()) return;
+    if (event.button === 0 && text && !actions.dragMode() && !forced) return;
     event.preventDefault();
     node.setPointerCapture(event.pointerId);
     drag = { id: event.pointerId, origin: { x: event.clientX, y: event.clientY },
-      scroll: { x: horizontal.scrollLeft, y: vertical.scrollTop }, cursor: node.style.cursor };
-    node.style.cursor = "grabbing";
+      scroll: { x: horizontal.scrollLeft, y: vertical.scrollTop } };
+    updateCursor(forced);
   }, options);
   node.addEventListener("pointermove", (event) => {
+    if (event.pointerType === "mouse") updateCursor(forcePan(event));
     if (!drag || drag.id !== event.pointerId) return;
     horizontal.scrollLeft = drag.scroll.x + drag.origin.x - event.clientX;
     vertical.scrollTop = drag.scroll.y + drag.origin.y - event.clientY;
@@ -215,25 +277,27 @@ export function bindWorksheetGrid(node: unknown, actions: {
   for (const name of ["pointerup", "pointercancel", "lostpointercapture"] as const) {
     node.addEventListener(name, endDrag, options);
   }
-  bindReaderZoomKeys(node, { zoom: changeZoom, fit: () => changeZoom(undefined) }, listeners.signal);
+  bindReaderZoomKeys(node, { zoom: changeZoom, fit: () => changeZoom(undefined) }, actions.shortcuts, listeners.signal);
   bindReaderScrollKeys(node, (delta) => {
     horizontal.scrollLeft += delta.x;
     vertical.scrollTop += delta.y;
-  }, listeners.signal);
+  }, actions.shortcuts, listeners.signal);
+  updateCursor(false);
   return () => {
     endDrag();
     listeners.abort();
+    node.style.cursor = "";
   };
 }
 
-export function bindWorksheetMenuDismiss(node: unknown, close: () => void) {
+export function bindWorksheetMenuDismiss(node: unknown, close: () => void, shortcuts: () => ReaderShortcuts) {
   if (!(node instanceof HTMLElement)) return;
   node.focus({ preventScroll: true });
   const outside = (event: Event) => {
     if (event.target instanceof Node && !node.contains(event.target)) close();
   };
   const escape = (event: KeyboardEvent) => {
-    if (event.key !== "Escape") return;
+    if (event.isComposing || !matchesShortcut(event, shortcuts(), "closeCellMenu")) return;
     event.preventDefault();
     event.stopPropagation();
     close();
@@ -505,7 +569,8 @@ export function bindWebFormulas(node: unknown, actions: {
 }
 
 export function bindWebGestures(node: unknown, actions: {
-  contacts: (contacts: Contact[], pointerType: string) => boolean | void;
+  contacts: (contacts: Contact[], pointerType: string, forcePan?: boolean) => boolean | void;
+  shortcuts: () => ReaderShortcuts;
   overText?: (point: Point) => boolean;
   selectedText?: () => string;
   onCopied?: () => void;
@@ -518,14 +583,23 @@ export function bindWebGestures(node: unknown, actions: {
   const listeners = new AbortController();
   const options = { signal: listeners.signal };
   const pointers = new Map<number, Contact>();
+  let forcedDrag = false;
   const position = (event: { clientX: number; clientY: number }) => viewportPoint(surface, event);
+  const hover = (forced: boolean, event?: PointerEvent) => {
+    if (!pointers.size) surface.style.cursor = !forced && event && actions.overText?.(position(event)) ? "text" : "grab";
+  };
+  const forcePan = bindForcePan(surface, actions.shortcuts, listeners.signal, hover);
   const changed = (event: PointerEvent) => {
-    const selecting = actions.contacts([...pointers.values()].slice(0, 2), event.pointerType);
-    surface.style.cursor = selecting || (!pointers.size && actions.overText?.(position(event))) ? "text"
-      : pointers.size ? "grabbing" : "grab";
+    const selecting = actions.contacts([...pointers.values()].slice(0, 2), event.pointerType, forcedDrag);
+    if (pointers.size) surface.style.cursor = selecting ? "text" : "grabbing";
+    else {
+      forcedDrag = false;
+      hover(forcePan(event), event);
+    }
   };
   surface.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0 || event.target instanceof Element && event.target.closest("button, [role=button]")) return;
+    if (event.button !== 0 || event.target instanceof Element && event.target.closest(interactive)) return;
+    if (!pointers.size) forcedDrag = forcePan(event);
     event.preventDefault();
     surface.focus({ preventScroll: true });
     surface.setPointerCapture(event.pointerId);
@@ -534,7 +608,7 @@ export function bindWebGestures(node: unknown, actions: {
   }, options);
   surface.addEventListener("pointermove", (event) => {
     if (!pointers.has(event.pointerId)) {
-      if (!pointers.size && actions.overText) surface.style.cursor = actions.overText(position(event)) ? "text" : "grab";
+      if (event.pointerType === "mouse") hover(forcePan(event), event);
       return;
     }
     pointers.set(event.pointerId, { id: event.pointerId, ...position(event) });
@@ -548,7 +622,7 @@ export function bindWebGestures(node: unknown, actions: {
     surface.addEventListener(name, up, options);
   }
   surface.addEventListener("wheel", (event) => {
-    if (zoomFromWheel(surface, event, actions.zoom)) return;
+    if (zoomFromWheel(surface, event, actions.zoom, actions.shortcuts()) || event.ctrlKey || event.metaKey) return;
     event.preventDefault();
     const units = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? surface.clientHeight : 1;
     actions.scroll({ x: event.deltaX * units, y: event.deltaY * units });
@@ -561,8 +635,8 @@ export function bindWebGestures(node: unknown, actions: {
     event.preventDefault();
     event.stopPropagation();
   }, options);
-  bindReaderZoomKeys(surface, actions, listeners.signal);
-  bindReaderScrollKeys(surface, actions.scroll, listeners.signal);
+  bindReaderZoomKeys(surface, actions, actions.shortcuts, listeners.signal);
+  bindReaderScrollKeys(surface, actions.scroll, actions.shortcuts, listeners.signal);
   surface.style.cursor = "grab";
   return () => {
     listeners.abort();

@@ -6,6 +6,7 @@ import { useRpc, useTranslation } from "@getpaseo/plugin/client";
 import { markdownSearchPageSize, searchMarkdownFile, type MarkdownSearchOptions } from "../shared/contracts";
 import { Control, ReaderInput, type Theme } from "./controls";
 import { messages } from "./messages";
+import { useReaderShortcuts } from "./reader-shortcuts";
 import { bindReaderFind, focusWebReader } from "./web";
 
 type SearchTarget = Pick<RpcInput<typeof searchMarkdownFile>, "workspaceId" | "path">;
@@ -13,7 +14,7 @@ export type MarkdownMatch = RpcOutput<typeof searchMarkdownFile>["hits"][number]
 const emptyMatches: MarkdownMatch[] = [];
 const emptyResults: never[] = [];
 
-type FindActions = Omit<Parameters<typeof bindReaderFind>[2], "focusReader">;
+type FindActions = Omit<Parameters<typeof bindReaderFind>[3], "focusReader">;
 
 export function useReaderFindVisibility() {
   const [findOpen, setFindOpen] = useState(false);
@@ -28,15 +29,16 @@ export function useReaderFindVisibility() {
 export function useReaderFindShortcuts(root: RefObject<View | null>, testID: string, enabled: boolean, actions: FindActions,
   viewport?: RefObject<View | null>) {
   const current = useRef(actions);
+  const shortcuts = useReaderShortcuts();
   current.current = actions;
   useEffect(() => {
     if (!enabled) return;
-    return bindReaderFind(root.current, testID, {
+    return bindReaderFind(root.current, testID, () => shortcuts.current, {
       open: () => current.current.open(), close: () => current.current.close(),
       move: (step) => current.current.move(step), isOpen: () => current.current.isOpen(),
       focusReader: viewport ? () => focusWebReader(viewport.current) : undefined,
     });
-  }, [root, testID, enabled, viewport]);
+  }, [root, testID, enabled, viewport, shortcuts]);
 }
 
 export function useFindCriteria(open: boolean) {
@@ -154,7 +156,7 @@ export function ReaderFindBar({ find, theme, compact, close, testID, option, pla
           <ReaderInput theme={theme} value={find.query} onChangeText={find.changeQuery} autoFocus={web}
             autoCorrect={false} autoCapitalize="none" selectTextOnFocus
             accessibilityLabel={t("find")} placeholder={placeholder ?? t("searchPlaceholder")}
-            returnKeyType="search" submitBehavior="submit" onSubmitEditing={() => find.move(1)} maxLength={256}
+            returnKeyType="search" submitBehavior="submit" onSubmitEditing={web ? undefined : () => find.move(1)} maxLength={256}
             style={{ borderWidth: 0, minWidth: 48, paddingHorizontal: 6, minHeight: 28, fontSize: 13 }} />
           <Control title={t("matchCase")} label="Aa" theme={theme} compact={compact} small
             selected={textOptions && find.options.matchCase} disabled={!textOptions} onPress={() => find.toggle("matchCase")} />

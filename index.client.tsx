@@ -18,7 +18,7 @@ const markdownNavigation = { handlesLineNavigation: true };
 export default function contribute(client: PluginClientContext) {
   const registrations = [
     client.addSettingsScreen({
-      id: "reader", title: messages.message("formulaSettings"), icon: "Sigma", Component: ReaderSettings,
+      id: "reader", title: messages.message("readerSettings"), icon: "BookOpenText", Component: ReaderSettings,
     }),
     client.addFilePanel({
       id: "pdf", title: messages.message("pdf"), icon: "FileText",

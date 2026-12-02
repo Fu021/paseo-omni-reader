@@ -253,23 +253,24 @@ export async function markdownPreviewPosition(file: FileHandle, size: number, re
 
 export function loadMarkdownSource(root: string, path: string, requested: number, through?: number) {
   return withWorkspaceFile(root, path, markdownExtensions, async (file, size, revision, actual): Promise<Source> => {
-    const index = await getIndex(actual, file, size, revision);
-    const { offset, first, line } = checkpoint(index, requested);
-    const limit = Math.min(index.info.lineCount, through ?? line + checkpointLines - 1, line + 255);
+    const { offset, first, line } = requested === 1 ? { offset: 0, first: 1, line: 1 }
+      : checkpoint(await getIndex(actual, file, size, revision), requested);
+    const limit = Math.min(through ?? line + checkpointLines - 1, line + 255);
     const result: Source = { revision, firstLine: line, lines: [], nextLine: null };
     let bytes = 0;
     let lineNumber = first - 1;
     for await (const value of lines(file, size, offset)) {
       if (++lineNumber < line) continue;
       const remaining = maxSourceBytes - bytes;
-      if (lineNumber > limit || (result.lines.length && Buffer.byteLength(value.text) > remaining)) break;
+      if (lineNumber > limit || (result.lines.length && Buffer.byteLength(value.text) > remaining)) {
+        result.nextLine = lineNumber;
+        break;
+      }
       const text = value.text.length <= remaining / 4 || Buffer.byteLength(value.text) <= remaining
         ? value.text : value.text.slice(0, Math.floor(remaining / 4));
       bytes += Buffer.byteLength(text) + value.ending.length;
       result.lines.push({ text, ending: value.ending, truncated: text.length < value.text.length });
     }
-    const next = result.firstLine + result.lines.length;
-    result.nextLine = next <= index.info.lineCount ? next : null;
     return result;
   });
 }

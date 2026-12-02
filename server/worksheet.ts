@@ -1,6 +1,7 @@
 import { posix } from "node:path";
 import type { MarkdownSearchOptions, Worksheet, WorksheetMatch } from "../shared/contracts";
-import { loadOfficeSources, officeFileLimit } from "./office-xml";
+import { worksheetFileLimit } from "../shared/file-limits";
+import { loadOfficeSources } from "./office-xml";
 import { rustReader } from "./rust-reader";
 import { searchExpression } from "./text-search";
 import { withWorkspaceFile } from "./workspace-file";
@@ -26,7 +27,7 @@ async function loadWorkbook(bytes: Buffer) {
 
 export function loadWorksheet(root: string, path: string, selected: number) {
   return withWorkspaceFile(root, path, ["xlsx"], async (file, size, revision) => {
-    if (size > officeFileLimit) throw new Error("Document exceeds the preview limit.");
+    if (size > worksheetFileLimit) throw new Error("Document exceeds the preview limit.");
     const key = JSON.stringify([root, path, revision]);
     if (cached?.key !== key) cached = { key, workbook: await loadWorkbook(await file.readFile()) };
     const current = cached;

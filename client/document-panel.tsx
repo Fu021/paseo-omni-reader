@@ -10,19 +10,19 @@ import { messages } from "./messages";
 import { SlideSidebar } from "./page-tools";
 import { ReaderFindPopup, useReaderFindVisibility } from "./reader-find";
 
-function DataTable({ block, theme }: {
-  block: Extract<DocumentBlock, { kind: "table" }>; theme: Theme;
+export function DataTable({ rows, theme }: {
+  rows: string[][]; theme: Theme;
 }) {
   const widths = useMemo(() => {
     const columns: number[] = [];
-    for (const row of block.rows) {
+    for (const row of rows) {
       for (const [column, value] of row.entries()) {
         const length = value.length + (value.match(/[\u2e80-\uffef]/g)?.length ?? 0);
         columns[column] = Math.max(columns[column] ?? 0, Math.min(240, Math.max(84, 24 + 8 * length)));
       }
     }
     return columns;
-  }, [block]);
+  }, [rows]);
   const renderRow = (row: string[], index: number) => (
     <View key={index} role="row" style={{
       flexDirection: "row", borderBottomWidth: 1, borderColor: theme.colors.border,
@@ -42,7 +42,7 @@ function DataTable({ block, theme }: {
       style={{ flexGrow: 0, maxWidth: "100%" }}
       contentContainerStyle={{ borderLeftWidth: 1, borderTopWidth: 1, borderColor: theme.colors.border }}
     >
-      <View>{block.rows.map(renderRow)}</View>
+      <View>{rows.map(renderRow)}</View>
     </ScrollView>
   );
 }
@@ -135,7 +135,7 @@ export function StructuredPanel(props: PluginFilePanelProps) {
                   {active.title}
                 </Text>
               ) : null}
-              renderItem={({ item }) => item.kind === "table" ? <DataTable block={item} theme={theme} />
+              renderItem={({ item }) => item.kind === "table" ? <DataTable rows={item.rows} theme={theme} />
                 : (
                   <Text selectable accessibilityRole={item.heading ? "header" : undefined} style={{
                     color: theme.colors.foreground, fontSize: item.heading ? 21 : 16,

@@ -4,7 +4,7 @@
 
 [简体中文](README.zh-CN.md)
 
-Omni Reader adds LaTeX to streaming assistant replies and read-only previews for Markdown, PDF, Word, Excel and PowerPoint.
+Omni Reader renders LaTeX as assistant replies stream and adds read-only document previews to Paseo.
 
 ![Paseo Omni Reader cover with an inline fraction, a formula table, a centered equation, and links to notes and a PDF](assets/cover-en.png)
 
@@ -24,9 +24,25 @@ Use **Find** or press `Ctrl+F` or `Cmd+F` while working in the Markdown panel. F
 
 PDF and formatted Office previews share the Markdown find controls and highlight matches on the page or slide as you type. Find floats over the content and preserves the current page fit. Drag across text on desktop or touch and hold on a phone, then copy the selection. PDF selection and search require a text layer. PowerPoint opens with slide thumbnails on the left. Use the toolbar to hide them and give the slide more space. In Excel, entering `X604` in Find includes that address and any matching cell text in the active sheet. Enable **Cell address only** to jump directly. Select cell text directly or tap a cell on a phone to copy its full value. Right-click a cell or touch and hold to independently freeze or unfreeze its row and column.
 
-| Markdown and formula preview | PDF and Office previews |
+### Desktop shortcuts
+
+Set each shortcut under **Settings → Plugins → Omni Reader → Reader → Keyboard shortcuts**. Choose a preset, enter a custom keyboard combination, or select **No shortcut**. Restore a single binding with **Default** or all bindings with **Restore all shortcuts**. The wheel and held-drag actions use a choice of modifier keys. Panning also offers `Space`.
+
+| Action | Default | Where it works |
+| --- | --- | --- |
+| Drag without selecting text | Hold `Space` and left-drag | PDF, Word, PowerPoint, Excel |
+| Zoom in / out / reset | `+` or `=`, `-`, `0`. Also with `Ctrl` or `⌘` | PDF, Word, PowerPoint, Excel |
+| Zoom around the pointer | `Ctrl` / `⌘` + wheel | PDF, Word, PowerPoint, Excel |
+| Pan / scroll a screen | Arrow keys / `Page Up`, `Page Down` | Focused PDF, Word, PowerPoint, Excel viewport |
+| Open / close find | `Ctrl+F` or `⌘+F` / `Esc` | Markdown, PDF, Word, PowerPoint, Excel |
+| Next / previous match | `Enter` / `Shift+Enter` | Find field |
+| Close cell menu | `Esc` | Excel cell menu |
+
+Standard control keys still work. For example, `Enter` commits a page number or percentage and the focused zoom slider uses arrows and `Home` / `End`.
+
+| Markdown preview and source | PDF, Office, and shortcuts |
 | --- | --- |
-| ![Rendered Markdown with LaTeX beside its numbered source and a formula preview with the LaTeX source](assets/markdown-en.png) | ![PDF survey map, formatted Word page, Excel worksheet with wrapped notes, and PowerPoint slide thumbnails](assets/documents-en.png) |
+| ![Rendered Markdown alongside synchronized, numbered source](assets/markdown-en.png) | ![PDF, Word, Excel, and PowerPoint previews above the settings for forced drag and wheel zoom](assets/documents-en.png) |
 
 ## Install
 
@@ -48,11 +64,18 @@ On a phone, previews open in Paseo’s file panel. Use Paseo’s × to close the
 
 ## Data and limits
 
-The Paseo daemon reads files inside the active workspace and sends rendered content to the connected client. The npm package includes the WebAssembly engines and a Simplified Chinese font shared by formulas, Word, and PowerPoint. Everything renders locally after installation. The first formatted preview of a Word or PowerPoint file converts the whole document to PDF, so large presentations can take longer. The conversion process exits before page rendering begins. Turning pages, searching, and selecting text reuse the cached PDF. Some embedded charts may render differently or appear blank. PDF previews accept files up to 128 MiB and Office previews accept files up to 24 MiB. Word and PowerPoint offer a basic text preview when formatted layout is unavailable. Failed formulas keep their source and offer a retry.
+The Paseo daemon reads files inside the active workspace and sends rendered document content to the connected client. The npm package includes the WebAssembly engines and a Simplified Chinese font shared by formulas, Word, and PowerPoint. The first formatted preview of a Word or PowerPoint file converts the whole document to PDF, so large presentations can take longer. The conversion process exits before page rendering begins. Turning pages, searching, and selecting text reuse the cached PDF. Some embedded charts may render differently or appear blank. Word and PowerPoint offer a basic text preview when formatted layout is unavailable. Failed formulas keep their source and offer a retry.
+
+| Format | File size | Other limits |
+| --- | --- | --- |
+| Markdown | No fixed file-size cap. Regression tested at about 128 MiB. | Preview and source load in batches. The line count and whole-file index finish separately. |
+| PDF | 192 MiB | Rasterizes individual visible pages. |
+| Word and PowerPoint | 48 MiB | Formatted preview allows up to 256 MiB expanded contents and a 64 MiB generated PDF. |
+| Excel | 64 MiB | Per sheet up to 8,192 rows, 256 columns, 80,000 populated cells and 400,000 text bytes. A selected XML part can be up to 4 MiB. |
 
 The file size and line count follow Paseo’s interface font size. In the browser and desktop client, Markdown source follows Paseo’s code font, code size, and syntax colors. The native source view uses the platform monospace font and follows system text scaling.
 
-For development, run `npm ci --include=dev --ignore-scripts`, `npm run typecheck`, `npm test`, and `npm run test:office`. GitHub Actions checks the release archive on Linux with Node.js 22 and 24 using an isolated home, an empty executable path and an offline npm install. See the marketplace overviews in [English](OVERVIEW.md) and [简体中文](OVERVIEW.zh-CN.md).
+For development, run `npm ci --include=dev --ignore-scripts`, `npm run typecheck`, `npm test`, and `npm run test:office`. `npm run test:large` generates near-limit documents and checks first content and subsequent navigation timings. GitHub Actions checks the release archive on Linux with Node.js 22 and 24 using an isolated home, an empty executable path and an offline npm install. See the marketplace overviews in [English](OVERVIEW.md) and [简体中文](OVERVIEW.zh-CN.md).
 
 Source builds require Rust 1.92 or later with the `wasm32-unknown-unknown` target and `wasm-bindgen-cli` 0.2.115. `npm run pack:release` builds the npm archive with the compiled workers and locked dependencies. `npm run check:package` installs the archive offline with lifecycle scripts disabled and exercises the packaged readers. Running from the npm package requires no Rust toolchain or Office installation.
 

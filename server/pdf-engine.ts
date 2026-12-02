@@ -1,11 +1,11 @@
 import { PDFiumLibrary, type PDFiumDocument } from "@hyzyla/pdfium/inline";
 import type { MarkdownSearchOptions, PageRun, PageTextMatch } from "../shared/contracts";
+import { pdfFileLimit } from "../shared/file-limits";
 import { readPageText } from "./pdf-text-geometry";
 import { rustReader } from "./rust-reader";
 import { searchExpression } from "./text-search";
 import { withWorkspaceFile } from "./workspace-file";
 
-const maxPdfBytes = 128 * 1024 * 1024;
 const maxJpegBytes = 750 * 1024;
 const maxCachedLayouts = 8;
 const maxCachedLayoutRuns = 4096;
@@ -19,7 +19,7 @@ let cachedCharacters = 0;
 
 function usePdfFile<Result>(root: string, path: string, consume: (key: string, bytes: () => Promise<Buffer>) => Promise<Result>) {
   return withWorkspaceFile(root, path, ["pdf"], async (file, size, revision) => {
-    if (size > maxPdfBytes) throw new Error("PDF exceeds the 128 MiB reader limit.");
+    if (size > pdfFileLimit) throw new Error("PDF exceeds the preview limit.");
     return consume(JSON.stringify([root, path, revision]), () => file.readFile());
   });
 }

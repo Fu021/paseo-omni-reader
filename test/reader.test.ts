@@ -7,6 +7,7 @@ import { findFormulas, formulaKey, markdownParser } from "../shared/markdown-mat
 import { assistantReplacement, shouldReplaceAssistant } from "../client/assistant-turn";
 import { messageSchema } from "../shared/contracts";
 import { readerSettings } from "../shared/reader-settings";
+import { allowedShortcut, conflictingShortcut, matchesModifier, matchesShortcut, normalizeShortcut } from "../shared/reader-shortcuts";
 import { inlineMathMarker, readingBlocks, type InlineMath } from "../shared/reading-blocks";
 import { shareAndroidFile } from "../client/android-file-share";
 import { syntaxTokenKind, syntaxTokens, type SyntaxNode } from "../client/syntax-tokens";
@@ -113,7 +114,7 @@ test("keeps one projected reply with the original text throughout streaming", ()
 });
 
 test("keeps independent whole percentages for both formula sizes", () => {
-  const defaults = { inlineFormulaSize: "100", displayFormulaSize: "100" };
+  const defaults = { inlineFormulaSize: "100", displayFormulaSize: "100", shortcuts: {} };
   assert.deepEqual(readerSettings.schema.parse({}), defaults);
   for (const field of ["inlineFormulaSize", "displayFormulaSize"]) {
     for (const size of ["50", "101", "200"]) {
@@ -123,6 +124,41 @@ test("keeps independent whole percentages for both formula sizes", () => {
       assert.equal(readerSettings.schema.safeParse({ [field]: size }).success, false);
     }
   }
+});
+
+test("keeps existing reader bindings and supports independent overrides and disabling", () => {
+  const base = { altKey: false, ctrlKey: false, metaKey: false, shiftKey: false };
+  const defaults = readerSettings.schema.parse({ inlineFormulaSize: "115" });
+  assert.deepEqual(defaults.shortcuts, {});
+  assert.equal(matchesShortcut({ ...base, ctrlKey: true, key: "f" }, defaults.shortcuts, "find"), true);
+  assert.equal(matchesShortcut({ ...base, metaKey: true, key: "f" }, defaults.shortcuts, "find"), true);
+  assert.equal(matchesShortcut({ ...base, shiftKey: true, key: "+" }, defaults.shortcuts, "zoomIn"), true);
+  assert.equal(matchesShortcut({ ...base, ctrlKey: true, key: "=" }, defaults.shortcuts, "zoomIn"), true);
+  assert.equal(normalizeShortcut(" Shift + option + f "), "Alt+Shift+F");
+  assert.equal(normalizeShortcut("Control++"), "Ctrl+Plus");
+  assert.equal(normalizeShortcut("Ctrl+Command+Ctrl/Cmd+f"), undefined);
+  assert.equal(normalizeShortcut("Ctrl+Ctrl+f"), undefined);
+  assert.equal(normalizeShortcut("constructor"), undefined);
+  const configured = readerSettings.schema.parse({ ...defaults, shortcuts: { find: "F3", zoomIn: "none", forcePan: "Alt", wheelZoom: "none" } });
+  assert.equal(configured.inlineFormulaSize, "115");
+  assert.equal(matchesShortcut({ ...base, ctrlKey: true, key: "f" }, configured.shortcuts, "find"), false);
+  assert.equal(matchesShortcut({ ...base, key: "F3" }, configured.shortcuts, "find"), true);
+  assert.equal(matchesShortcut({ ...base, shiftKey: true, key: "+" }, configured.shortcuts, "zoomIn"), false);
+  assert.equal(matchesModifier(base, defaults.shortcuts, "forcePan"), false);
+  assert.equal(matchesModifier(base, defaults.shortcuts, "forcePan", true), true);
+  assert.equal(matchesModifier({ ...base, ctrlKey: true }, defaults.shortcuts, "wheelZoom"), true);
+  assert.equal(matchesModifier({ ...base, altKey: true }, configured.shortcuts, "forcePan"), true);
+  assert.equal(matchesModifier(base, { forcePan: "none" }, "forcePan", true), false);
+  assert.equal(matchesModifier({ ...base, altKey: true, shiftKey: true }, configured.shortcuts, "forcePan"), false);
+  assert.equal(matchesModifier({ ...base, ctrlKey: true }, configured.shortcuts, "wheelZoom"), false);
+  assert.equal(allowedShortcut("nextMatch", "K"), false);
+  assert.equal(allowedShortcut("nextMatch", "Ctrl+K"), true);
+  assert.equal(conflictingShortcut("zoomIn", { zoomIn: "Ctrl+F" }), "find");
+  assert.equal(conflictingShortcut("zoomIn", { zoomIn: "Escape" }), undefined);
+  assert.equal(conflictingShortcut("nextMatch", { nextMatch: "Shift+Enter" }), "previousMatch");
+  assert.equal(conflictingShortcut("panLeft", { panLeft: "Space" }), "forcePan");
+  assert.equal(conflictingShortcut("forcePan", { panLeft: "Space" }), "panLeft");
+  assert.equal(matchesShortcut({ ...base, key: "º", code: "Digit0", altKey: true }, { resetZoom: "Alt+0" }, "resetZoom"), true);
 });
 
 test("scales inline formula geometry without changing the rendered asset or display formulas", () => {

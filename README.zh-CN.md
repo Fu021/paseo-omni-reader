@@ -4,7 +4,7 @@
 
 [English](README.md)
 
-Omni Reader 是 Paseo 阅览增强插件。它为流式聊天加入 LaTeX 排版，也为工作区里的 Markdown、PDF、Word、Excel 和 PowerPoint 提供只读预览。
+Omni Reader 是 Paseo 阅览增强插件，提供流式聊天 LaTeX 排版和文档只读预览。
 
 ![Paseo 英文回复中的行内分数、公式表格、居中公式和文件链接](assets/cover-en.png)
 
@@ -24,9 +24,25 @@ Markdown 支持文档内链接和带行号的只读源码。桌面与平板的�
 
 PDF 和 Office 排版预览使用与 Markdown 一致的查找控件，输入时直接在页面或幻灯片上高亮匹配内容。查找栏浮在内容区上方，页面保持原缩放。可用鼠标拖选或手指长按选取并复制文字。PDF 的选取和查找需要文件含有文字层。PowerPoint 默认在左侧显示缩略图，可点击跳页，也可用工具栏按钮收起以腾出阅读空间。Excel 查找栏输入 `X604` 等地址可同时定位该单元格并查找匹配文本，也可开启「仅查找单元格地址」直接跳转。可直接选取单元格内的文字，手机上也可点选单元格复制完整内容。右键或长按单元格，可以分别冻结或解除冻结该行、该列。
 
-| Markdown 与公式预览 | PDF 与 Office 预览 |
+### 桌面快捷键
+
+在「设置 → 插件 → Omni Reader → 阅读器 → 键盘快捷键」中，可逐项选择预设、输入自定义组合键或选择「不设置」。「默认」恢复单项键位，「恢复全部快捷键」仅恢复快捷键设置。滚轮缩放和强制拖动可选择修饰键，强制拖动也可选空格键。
+
+| 操作 | 默认键位 | 适用范围 |
+| --- | --- | --- |
+| 强制拖动 | 按住空格键并用左键拖动 | PDF、Word、PowerPoint、Excel |
+| 放大 / 缩小 / 重置 | `+` 或 `=`、`-`、`0`，也可配合 `Ctrl` 或 `⌘` | PDF、Word、PowerPoint、Excel |
+| 围绕指针缩放 | `Ctrl` / `⌘` + 滚轮 | PDF、Word、PowerPoint、Excel |
+| 平移 / 滚动一屏 | 方向键 / `Page Up`、`Page Down` | 已聚焦的 PDF、Word、PowerPoint、Excel 预览区 |
+| 打开 / 关闭查找 | `Ctrl+F` 或 `⌘+F` / `Esc` | Markdown、PDF、Word、PowerPoint、Excel |
+| 下一个 / 上一个匹配 | `Enter` / `Shift+Enter` | 查找框 |
+| 关闭单元格菜单 | `Esc` | Excel 单元格菜单 |
+
+控件仍保留标准按键。例如在页码或倍率框按 `Enter` 确认，聚焦缩放滑杆后可使用方向键及 `Home` / `End`。
+
+| Markdown 预览与源码 | PDF、Office 与快捷键 |
 | --- | --- |
-| ![带 LaTeX 的 Markdown 预览与带行号的源码并排展示，右侧为公式预览及 LaTeX 原文](assets/markdown-en.png) | ![PDF 航拍图、Word 排版页面、带换行备注的 Excel 工作表和 PowerPoint 幻灯片缩略图](assets/documents-en.png) |
+| ![Markdown 排版与带行号的源码分屏联动](assets/markdown-en.png) | ![PDF、Word、Excel 和 PowerPoint 预览，以及强制拖动和滚轮缩放的快捷键设置](assets/documents-en.png) |
 
 ## 安装
 
@@ -48,11 +64,18 @@ paseo plugin install github:Fu021/paseo-omni-reader
 
 ## 数据和限制
 
-插件读取当前工作区内的文件，守护进程通过 Paseo 连接发送预览结果。npm 包内置 WebAssembly 引擎，公式、Word 和 PowerPoint 共用一份简体中文字体。安装完成后在本机渲染。首次打开 Word 或 PowerPoint 的排版预览时，会把整个文件转成 PDF，图片较多的演示文稿可能需要多等几秒。转换进程在开始绘制页面前退出，翻页、搜索和选取文字复用缓存的 PDF。部分嵌入图表可能与原件显示不同或留白。PDF 预览上限为 128 MiB，Office 预览上限为 24 MiB。排版不可用时，Word 和 PowerPoint 可查看基本文本。渲染失败的公式会保留源码并提供重试。
+插件读取当前工作区内的文件，守护进程通过 Paseo 连接发送预览结果。npm 包内置 WebAssembly 引擎，公式、Word 和 PowerPoint 共用一份简体中文字体。安装完成后在本机渲染。首次打开 Word 或 PowerPoint 的排版预览时，会把整个文件转成 PDF，图片较多的演示文稿可能需要多等几秒。转换进程在开始绘制页面前退出，翻页、搜索和选取文字复用缓存的 PDF。部分嵌入图表可能与原件显示不同或留白。排版不可用时，Word 和 PowerPoint 可查看基本文本。渲染失败的公式会保留源码并提供重试。
+
+| 格式 | 文件大小 | 其他限制 |
+| --- | --- | --- |
+| Markdown | 无固定文件体积上限，回归测试覆盖约 128 MiB | 预览和源码分批读取，行数与全文索引独立加载。 |
+| PDF | 192 MiB | 可见页面逐页渲染。 |
+| Word 和 PowerPoint | 48 MiB | 排版预览允许解压后 256 MiB，生成的 PDF 上限 64 MiB。 |
+| Excel | 64 MiB | 每张表最多 8,192 行、256 列、80,000 个非空单元格和 400,000 字节文本。读取的单个 XML 部件最多 4 MiB。 |
 
 文件大小和行数跟随 Paseo 的界面字号。浏览器和桌面客户端的 Markdown 源码跟随 Paseo 的代码字体、代码字号和语法配色。原生 App 源码使用平台等宽字体并随系统文字缩放。
 
-开发时可运行 `npm ci --include=dev --ignore-scripts`、`npm run typecheck`、`npm test` 和 `npm run test:office`。从源码构建需 Rust 1.92 或更高版本、`wasm32-unknown-unknown` 编译目标及 `wasm-bindgen-cli` 0.2.115。GitHub Actions 在 Linux 上使用 Node.js 22 和 24 验证发布包，测试使用隔离的用户目录、空的命令路径和离线 npm 安装。使用 npm 包时无需另装 Rust 或 Office。
+开发时可运行 `npm ci --include=dev --ignore-scripts`、`npm run typecheck`、`npm test` 和 `npm run test:office`。`npm run test:large` 现场生成接近上限的文件，检查首屏和后续阅读耗时。从源码构建需 Rust 1.92 或更高版本、`wasm32-unknown-unknown` 编译目标及 `wasm-bindgen-cli` 0.2.115。GitHub Actions 在 Linux 上使用 Node.js 22 和 24 验证发布包，测试使用隔离的用户目录、空的命令路径和离线 npm 安装。使用 npm 包时无需另装 Rust 或 Office。
 
 Rust 负责工作簿的 XML、样式和尺寸，Markdown 的标题、引用和表格边界，公式排版和 PNG 输出，以及页面 JPEG 编码。客户端通过流式解析保持 Markdown 的交互。PDFium 负责绘制 PDF 页面，并提供选择、复制和搜索用的文字坐标。Word 和 PowerPoint 共用 [office2pdf 0.11.1](https://github.com/developer0hye/office2pdf/tree/v0.11.1)。公式用 [RaTeX](https://github.com/erweixin/RaTeX) 排版，字形来自 KaTeX 字体和 [Noto Sans SC](https://github.com/inkbar/fonts)。插件市场介绍备有[简体中文](OVERVIEW.zh-CN.md)与 [English](OVERVIEW.md) 版本。
 

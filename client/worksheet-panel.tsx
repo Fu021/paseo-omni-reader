@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Platform, Pressable, Text, View, type ScrollView as ScrollViewInstance, type TextStyle, type ViewStyle } from "react-native";
+import { Platform, Pressable, Text, View, type ScrollView as ScrollViewInstance, type TextStyle } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { useRpc, useTranslation, type PluginFilePanelProps } from "@getpaseo/plugin/client";
 import { copyText, Icon, Loading, ScrollView } from "@getpaseo/plugin/client/ui";
@@ -10,6 +10,7 @@ import { messages } from "./messages";
 import { useNativeContacts } from "./native-contacts";
 import { ReaderFindBar, useFindResults, useReaderFindShortcuts, useReaderFindVisibility } from "./reader-find";
 import { useReaderNotice } from "./reader-notice";
+import { useReaderShortcuts } from "./reader-shortcuts";
 import { boundZoom, clamp, constrainGrid, panAndPinch, zoomAround, zoomGridScroll, type Contact, type Point, type Position, type Size } from "./viewport-geometry";
 import { bindWorksheetGrid, bindWorksheetMenuDismiss, focusReaderFind, readerSelection, setWebTitle } from "./web";
 import { ZoomControls } from "./zoom-controls";
@@ -86,6 +87,7 @@ function WorksheetGrid({ sheet, scale, theme, onZoom, focus, pinned, onPin, matc
   const current = useRef(position);
   const beforeFind = useRef<Position>(undefined);
   const gridViewport = useRef<View>(null);
+  const shortcuts = useReaderShortcuts();
   const horizontal = useRef<ScrollViewInstance>(null);
   const vertical = useRef<ScrollViewInstance>(null);
   const webZoom = useRef<Position>(undefined);
@@ -202,9 +204,10 @@ function WorksheetGrid({ sheet, scale, theme, onZoom, focus, pinned, onPin, matc
     if (web && tabActive) return bindWorksheetGrid(gridViewport.current, {
       open: (point) => gridActions.current.open(point),
       dragMode: () => gridActions.current.dragMode,
+      shortcuts: () => shortcuts.current,
       zoom: (...args) => gridActions.current.zoom(...args),
     });
-  }, [tabActive, web]);
+  }, [tabActive, web, shortcuts, dragMode]);
   function addressAt({ x, y }: Point): CellAddress | undefined {
     if (x < 0 || y < 0 || x >= viewport.width || y >= viewport.height) return;
     const column = frozenColumn !== undefined && x < frozenWidth ? frozenColumn
@@ -323,10 +326,7 @@ function WorksheetGrid({ sheet, scale, theme, onZoom, focus, pinned, onPin, matc
         collapsable={web}
         tabIndex={web && tabActive ? 0 : undefined}
         {...nativeGestures}
-        style={[
-          { flex: 1, minHeight: 0, marginLeft: gutter, overflow: "hidden" },
-          web && dragMode && ({ cursor: "grab" } as unknown as ViewStyle),
-        ]}
+        style={{ flex: 1, minHeight: 0, marginLeft: gutter, overflow: "hidden" }}
         onLayout={({ nativeEvent }) => {
           const { width, height } = nativeEvent.layout;
           setViewport((previous) => previous.width === width && previous.height === height ? previous : { width, height });
@@ -397,10 +397,11 @@ function WorksheetCellMenu({ menu, pinned, viewport, theme, onPin, close }: {
   const { t } = useTranslation(messages);
   const web = Platform.OS === "web";
   const ref = useRef<View>(null);
+  const shortcuts = useReaderShortcuts();
   const [height, setHeight] = useState(120);
   useLayoutEffect(() => {
-    if (web) return bindWorksheetMenuDismiss(ref.current, close);
-  }, [web, close]);
+    if (web) return bindWorksheetMenuDismiss(ref.current, close, () => shortcuts.current);
+  }, [web, close, shortcuts]);
   const { address: { row, column }, point } = menu;
   const width = Math.min(220, viewport.width - 8);
   const columnLabel = columnName(column);

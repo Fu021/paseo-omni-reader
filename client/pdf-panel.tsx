@@ -17,6 +17,7 @@ import { PageSelectionOverlay, usePageSelection, type TextPage } from "./page-se
 import { SlideSidebar } from "./page-tools";
 import { ReaderFindBar, useFindResults, useReaderFindShortcuts, useReaderFindVisibility } from "./reader-find";
 import { useReaderNotice } from "./reader-notice";
+import { useReaderShortcuts } from "./reader-shortcuts";
 import {
   constrain, fitPagePosition, fitPages, jumpToPage, pageAt, pageBounds, visiblePages, zoomAt, type PageFit, type ReaderLayout,
 } from "./pdf-geometry";
@@ -139,8 +140,9 @@ function PagedReader(props: PluginFilePanelProps & { kind: ReaderKind; render: R
   const [enqueue] = useState(createPageRenderQueue);
   const viewportRef = useRef<View>(null);
   const panelRef = useRef<View>(null);
+  const shortcuts = useReaderShortcuts();
   const pointers = useRef<Contact[]>([]);
-  const operations = useRef<Parameters<typeof bindWebGestures>[1] | null>(null);
+  const operations = useRef<Omit<Parameters<typeof bindWebGestures>[1], "shortcuts"> | null>(null);
   const current = useRef<Position | null>(null);
   const beforeFind = useRef<StoredView>(undefined);
 
@@ -231,10 +233,10 @@ function PagedReader(props: PluginFilePanelProps & { kind: ReaderKind; render: R
     update((current, dimensions) => constrain(panAndPinch(current, previous, next), dimensions));
   }
 
-  function track(next: Contact[], pointer: string) {
+  function track(next: Contact[], pointer: string, forcePan = false) {
     const previous = pointers.current;
     pointers.current = next;
-    if (selection.track(next, pointer)) return true;
+    if (!forcePan && selection.track(next, pointer)) return true;
     pan(previous, next);
   }
   const { handlers: nativeGestures, stopInertia } = useNativeContacts(viewportRef, enabled && !web, pan, ({ x, y }) =>
@@ -340,7 +342,8 @@ function PagedReader(props: PluginFilePanelProps & { kind: ReaderKind; render: R
   useEffect(() => {
     if (!web || !enabled) return;
     return bindWebGestures(viewportRef.current, {
-      contacts: (contacts, pointer) => operations.current?.contacts(contacts, pointer),
+      contacts: (contacts, pointer, forced) => operations.current?.contacts(contacts, pointer, forced),
+      shortcuts: () => shortcuts.current,
       overText: (point) => operations.current?.overText?.(point) ?? false,
       selectedText: () => operations.current?.selectedText?.() ?? "",
       onCopied: () => operations.current?.onCopied?.(),
@@ -348,7 +351,7 @@ function PagedReader(props: PluginFilePanelProps & { kind: ReaderKind; render: R
       zoom: (factor, anchor) => operations.current?.zoom(factor, anchor),
       fit: () => operations.current?.fit(),
     });
-  }, [web, enabled]);
+  }, [web, enabled, shortcuts]);
 
   if (kind === "office" && query.data === null) return <StructuredPanel {...props} />;
   let pages: React.ReactNode;

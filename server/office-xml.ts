@@ -1,8 +1,9 @@
 import { posix } from "node:path";
 import { DOMParser, onErrorStopParsing, type Document, type Element } from "@xmldom/xmldom";
 import { fromBufferPromise } from "yauzl";
+import { pagedOfficeFileLimit } from "../shared/file-limits";
 
-export const officeFileLimit = 24 * 1024 * 1024;
+export const officeFileLimit = pagedOfficeFileLimit;
 const xmlLimit = 4 * 1024 * 1024;
 const totalXmlLimit = 12 * 1024 * 1024;
 const parser = new DOMParser({ onError: onErrorStopParsing });

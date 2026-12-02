@@ -51,6 +51,9 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run test:office
+      - name: Open and navigate near-limit documents
+        if: matrix.node == 24
+        run: npm run test:large
       - run: npm run check:package
         if: matrix.node == 22
       - name: Load the npm package in the minimum supported Paseo version

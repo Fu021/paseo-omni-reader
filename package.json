@@ -1,7 +1,7 @@
 {
   "name": "paseo-omni-reader",
-  "version": "0.1.7",
-  "description": "Read streaming LaTeX, preview workspace documents and spreadsheets, and zoom and pan PDFs in Paseo.",
+  "version": "0.1.8",
+  "description": "Read LaTeX in live replies and preview Markdown, PDF, and Office files in Paseo.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Fu021/paseo-omni-reader.git"
@@ -33,6 +33,8 @@
     "test": "node --import tsx --test test/*.test.ts",
     "pretest:office": "npm run build",
     "test:office": "node --import tsx test/integration/office.test.ts",
+    "pretest:large": "npm run build",
+    "test:large": "node --import tsx --test test/integration/large-files.test.ts",
     "prepack:release": "npm run build",
     "pack:release": "node scripts/pack-release.mjs",
     "check:package": "npm run pack:release -- --check"
