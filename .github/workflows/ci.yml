@@ -31,7 +31,14 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
-          cache: npm
+          package-manager-cache: false
+      - name: Restore npm cache
+        id: npm-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: node-cache-${{ runner.os }}-x64-npm-${{ hashFiles('package-lock.json') }}
+          restore-keys: node-cache-${{ runner.os }}-x64-npm-
       - name: Set up the Rust WASM build
         run: |
           rustup target add wasm32-unknown-unknown
@@ -62,3 +69,36 @@ jobs:
       - name: Audit runtime dependencies
         if: matrix.node == 24
         run: npm audit --omit=dev --audit-level=high
+      - name: Save npm cache on main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.node == 24 && steps.npm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.npm
+          key: ${{ steps.npm-cache.outputs.cache-primary-key }}
+  prune-caches:
+    name: Keep the latest main cache
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Remove older and non-main caches
+        shell: bash
+        run: |
+          endpoint="repos/${GITHUB_REPOSITORY}/actions/caches"
+          caches=$(gh api --paginate "${endpoint}?per_page=100&sort=created_at&direction=desc" \
+            --jq '.actions_caches[] | [.id, .ref] | @tsv')
+          keep=$(awk '$2 == "refs/heads/main" { print $1; exit }' <<< "$caches")
+          if [[ -z "$keep" ]]; then
+            echo "::error::No main cache found. Cache cleanup skipped."
+            exit 1
+          fi
+          echo "Keeping main cache $keep"
+          while IFS=$'\t' read -r id ref; do
+            [[ -n "$id" && "$id" != "$keep" ]] || continue
+            echo "Removing cache $id ($ref)"
+            gh api --method DELETE "${endpoint}/${id}" --silent
+          done <<< "$caches"
