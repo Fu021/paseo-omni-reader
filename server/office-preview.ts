@@ -37,7 +37,7 @@ async function supportsFormattedPreview(content: Buffer, extension: string) {
       const stream = await archive.openReadStreamPromise(entry);
       const chunks: Buffer[] = [];
       for await (const chunk of stream) chunks.push(chunk);
-      const source = Buffer.concat(chunks).toString("utf8");
+      const source = Buffer.concat(chunks).toString("utf8").replace(/^\uFEFF/, "");
       if (source.includes("\0") || /<!DOCTYPE/i.test(source)) return false;
       const root = parser.parseFromString(source, "application/xml").documentElement;
       if (root?.namespaceURI !== relationshipNamespace || root.localName !== "Relationships") return false;

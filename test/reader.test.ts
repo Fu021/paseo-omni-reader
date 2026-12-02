@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { strToU8, zipSync } from "fflate";
 import { findFormulas, formulaKey, markdownParser } from "../shared/markdown-math";
 import { assistantReplacement, shouldReplaceAssistant } from "../client/assistant-turn";
 import { messageSchema } from "../shared/contracts";
@@ -16,6 +17,8 @@ import { constrain, fitPagePosition, fitPages, jumpToPage, pageAt, pageBounds, v
 import { constrainGrid, panAndPinch, zoomAround, zoomGridScroll, type Contact, type Position } from "../client/viewport-geometry";
 import { createEngine } from "../server/engine";
 import { openWithDefaultApp } from "../server/external-file";
+import { createOfficePreview } from "../server/office-preview";
+import { loadOffice } from "../server/office-xml";
 import { inspectPdf, inspectPdfPages, rasterizePdf, rasterizePdfPage } from "../server/pdf-engine";
 import { loadMarkdownPage, markdownPageBytes } from "../server/markdown-page";
 import { makeLargePdf } from "./pdf-fixture";
@@ -987,6 +990,54 @@ test("reuses page layouts and rendered pages across documents and refreshes edit
     const after = await rasterizePdf(folder, path, 2, 256);
     assert.notEqual(after.uri, before.uri);
   } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test("parses OOXML .rels and XML parts with a leading UTF-8 BOM for formatted Office previews", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "omni-ooxml-bom-"));
+  const engine = createEngine();
+  const office = createOfficePreview(engine);
+  const withBom = (xml: string) => Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), strToU8(xml)]);
+  const docx = Buffer.from(zipSync({
+    "[Content_Types].xml": withBom(
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+      `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
+      `<Default Extension="xml" ContentType="application/xml"/>` +
+      `<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>` +
+      `</Types>`,
+    ),
+    "_rels/.rels": withBom(
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+      `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>` +
+      `</Relationships>`,
+    ),
+    "word/_rels/document.xml.rels": withBom(
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>`,
+    ),
+    "word/document.xml": withBom(
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
+      `<w:body><w:p><w:r><w:t>UTF-8 BOM DOCX</w:t></w:r></w:p></w:body>` +
+      `</w:document>`,
+    ),
+  }));
+  const path = join(folder, "bom.docx");
+  try {
+    const parts = await loadOffice(docx, (name) => name.endsWith(".rels") || name.endsWith(".xml"));
+    assert.equal(parts.get("word/_rels/document.xml.rels")?.documentElement?.localName, "Relationships");
+    assert.equal(parts.get("word/document.xml")?.documentElement?.localName, "document");
+
+    await writeFile(path, docx);
+    let layout = await office.layoutStatus(folder, path);
+    while (layout === "loading") layout = await office.layoutStatus(folder, path);
+    assert.ok(Array.isArray(layout) && layout.reduce((count, group) => count + group.count, 0) >= 1);
+  } finally {
+    office.stop();
+    engine.stop();
     await rm(folder, { recursive: true, force: true });
   }
 });
