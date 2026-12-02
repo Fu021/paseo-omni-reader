@@ -36,7 +36,7 @@ export async function loadOfficeSources(bytes: Buffer, select: (path: string) =>
       const stream = await archive.openReadStreamPromise(entry);
       const chunks: Buffer[] = [];
       for await (const chunk of stream) chunks.push(chunk);
-      const source = Buffer.concat(chunks).toString("utf8");
+      const source = Buffer.concat(chunks).toString("utf8").replace(/^\uFEFF/, "");
       if (/<!DOCTYPE/i.test(source)) throw new Error("Unsupported document XML.");
       documents.set(entry.fileName, source);
     }
