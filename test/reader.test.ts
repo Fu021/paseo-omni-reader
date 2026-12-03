@@ -1123,3 +1123,70 @@ test("resolves cross-platform system font candidates and embeds serif/bold faces
     await rm(folder, { recursive: true, force: true });
   }
 });
+
+test("extracts requested Office fonts, prioritizes substitutions, and enforces memory caps", async () => {
+  const require = createRequire(import.meta.url);
+  const fontsModulePath = join(process.cwd(), "server", "office-fonts.cjs");
+  const {
+    extractDocumentFonts,
+    readSelectedFonts,
+    selectSystemFonts,
+    systemFontDirectories,
+  } = require(fontsModulePath) as {
+    extractDocumentFonts: (content: Buffer, extension: string) => Promise<Set<string>>;
+    readSelectedFonts: (paths: string[], options?: { maxFileBytes?: number; maxTotalBytes?: number; maxFiles?: number }) => Promise<Buffer[]>;
+    selectSystemFonts: (discovered: Array<{ path: string; families: string[]; styles: string[] }>, requested: string[]) => string[];
+    systemFontDirectories: (platform?: string, env?: Record<string, string | undefined>) => string[];
+  };
+
+  assert.ok(systemFontDirectories("linux", { HOME: "/home/tester" }).includes("/usr/share/fonts"));
+  assert.ok(systemFontDirectories("linux", { HOME: "/home/tester" }).includes("/home/tester/.local/share/fonts"));
+  assert.ok(systemFontDirectories("darwin", { HOME: "/Users/tester" }).includes("/System/Library/Fonts"));
+  assert.ok(systemFontDirectories("darwin", { HOME: "/Users/tester" }).includes("/Users/tester/Library/Fonts"));
+  assert.ok(systemFontDirectories("win32", { WINDIR: "D:\\Windows", LOCALAPPDATA: "D:\\Users\\t\\AppData\\Local" }).includes("D:\\Windows\\Fonts"));
+
+  const docx = Buffer.from(zipSync({
+    "word/document.xml": strToU8(
+      `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>` +
+      `<w:p><w:r><w:rPr><w:lang w:eastAsia="en-US"/><w:rFonts w:ascii="Times New Roman" w:eastAsia="宋体"/></w:rPr><w:t>Hi</w:t></w:r></w:p>` +
+      `</w:body></w:document>`,
+    ),
+    "word/theme/theme1.xml": strToU8(`<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:fontScheme><a:majorFont><a:latin typeface="Calibri"/><a:ea typeface="+mj-ea"/></a:majorFont></a:fontScheme></a:theme>`),
+  }));
+  const extracted = await extractDocumentFonts(docx, "docx");
+  assert.ok(extracted.has("Times New Roman"));
+  assert.ok(extracted.has("宋体"));
+  assert.ok(extracted.has("Calibri"));
+  assert.equal(extracted.has("en-US"), false);
+  assert.equal(extracted.has("+mj-ea"), false);
+  assert.equal((await extractDocumentFonts(Buffer.from("not-a-zip"), "docx")).size, 0);
+
+  const selected = selectSystemFonts([
+    { path: "/fonts/Unrelated.ttf", families: ["unrelatedfont"], styles: ["regular"] },
+    { path: "/fonts/NotoSerifCJK-Regular.ttc", families: ["notoserifcjksc"], styles: ["regular"] },
+    { path: "/fonts/NotoSerifCJK-Thin.ttc", families: ["notoserifcjksc"], styles: ["thin"] },
+    { path: "/fonts/LiberationSerif-Regular.ttf", families: ["liberationserif"], styles: ["regular"] },
+  ], ["宋体", "Times New Roman"]);
+  assert.deepEqual(selected, [
+    "/fonts/NotoSerifCJK-Regular.ttc",
+    "/fonts/LiberationSerif-Regular.ttf",
+  ]);
+
+  const tempDir = await mkdtemp(join(tmpdir(), "omni-font-caps-"));
+  try {
+    const smallA = join(tempDir, "a.ttf");
+    const smallB = join(tempDir, "b.ttf");
+    const hugeC = join(tempDir, "c.ttf");
+    await writeFile(smallA, Buffer.alloc(1024, 1));
+    await writeFile(smallB, Buffer.alloc(1024, 2));
+    await writeFile(hugeC, Buffer.alloc(4096, 3));
+    const loaded = await readSelectedFonts(
+      [join(tempDir, "missing.ttf"), hugeC, smallA, smallB],
+      { maxFileBytes: 2048, maxTotalBytes: 1500, maxFiles: 4 },
+    );
+    assert.equal(loaded.length, 1);
+    assert.equal(loaded[0].byteLength, 1024);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
