@@ -12,7 +12,7 @@ const MAX_XML_ENTRY_BYTES = 8 * 1024 * 1024;
 const MAX_XML_TOTAL_BYTES = 32 * 1024 * 1024;
 const MAX_NAME_TABLE_BYTES = 1024 * 1024;
 const DEFAULT_MAX_FILE_BYTES = 48 * 1024 * 1024;
-const DEFAULT_MAX_TOTAL_BYTES = 140 * 1024 * 1024;
+const DEFAULT_MAX_TOTAL_BYTES = 64 * 1024 * 1024;
 const DEFAULT_MAX_FILES = 48;
 
 const FILENAME_FAMILY_ALIASES = {
@@ -219,8 +219,8 @@ function detectTextScripts(xml, scripts) {
 }
 
 function collectReferencedStyleIds(xml, styleIds) {
-  for (const match of xml.matchAll(/<w:(?:pStyle|rStyle|tblStyle)\b[^>]*\bw:val="([^"]+)"/g)) {
-    const id = decodeXmlEntities(match[1]).trim();
+  for (const match of xml.matchAll(/<w:(?:pStyle|rStyle|tblStyle)\b[^>]*\bw:val\s*=\s*(["'])(.*?)\1/g)) {
+    const id = decodeXmlEntities(match[2]).trim();
     if (id) styleIds.add(id);
   }
 }
@@ -277,16 +277,21 @@ function extractFontsFromStylesXml(xml, out, referencedStyleIds, includeEastAsia
   for (const match of xml.matchAll(/<w:docDefaults\b[\s\S]*?<\/w:docDefaults>/g)) {
     extractFontsFromXmlFragment(match[0], out, { includeEastAsia });
   }
-  const filterByReferenced = referencedStyleIds && referencedStyleIds.size > 0;
+  const styles = new Map();
+  const pending = new Set(referencedStyleIds);
   for (const match of xml.matchAll(/<w:style\b([^>]*)>([\s\S]*?)<\/w:style>/g)) {
-    const attrs = match[1];
-    if (filterByReferenced) {
-      const idMatch = attrs.match(/\bw:styleId="([^"]+)"/);
-      const isDefault = /\bw:default="1"/.test(attrs);
-      const styleId = idMatch ? decodeXmlEntities(idMatch[1]).trim() : "";
-      if (!isDefault && (!styleId || !referencedStyleIds.has(styleId))) continue;
-    }
-    extractFontsFromXmlFragment(match[2], out, { includeEastAsia });
+    const id = match[1].match(/\bw:styleId\s*=\s*(["'])(.*?)\1/)?.[2];
+    if (!id) continue;
+    const styleId = decodeXmlEntities(id).trim();
+    styles.set(styleId, match[2]);
+    if (styleId === "Normal" || /\bw:default\s*=\s*(["'])(?:1|on|true)\1/.test(match[1])) pending.add(styleId);
+  }
+  for (const styleId of pending) {
+    const style = styles.get(styleId);
+    if (!style) continue;
+    extractFontsFromXmlFragment(style, out, { includeEastAsia });
+    const parent = style.match(/<w:basedOn\b[^>]*\bw:val\s*=\s*(["'])(.*?)\1/)?.[2];
+    if (parent) pending.add(decodeXmlEntities(parent).trim());
   }
 }
 
@@ -384,15 +389,15 @@ function systemFontPaths(platform = process.platform, env = process.env) {
   if (platform === "linux") {
     const linuxGroups = [
       [
-        ["/usr/share/fonts/truetype/liberation", "/usr/share/fonts/liberation-serif", "/usr/share/fonts/liberation", "/usr/local/share/fonts"],
+        ["/usr/share/fonts/truetype/liberation", "/usr/share/fonts/truetype/liberation2", "/usr/share/fonts/liberation-serif", "/usr/share/fonts/liberation", "/usr/local/share/fonts"],
         ["LiberationSerif-Regular.ttf", "LiberationSerif-Bold.ttf", "LiberationSerif-Italic.ttf", "LiberationSerif-BoldItalic.ttf"],
       ],
       [
-        ["/usr/share/fonts/truetype/liberation", "/usr/share/fonts/liberation-sans", "/usr/share/fonts/liberation", "/usr/local/share/fonts"],
+        ["/usr/share/fonts/truetype/liberation", "/usr/share/fonts/truetype/liberation2", "/usr/share/fonts/liberation-sans", "/usr/share/fonts/liberation", "/usr/local/share/fonts"],
         ["LiberationSans-Regular.ttf", "LiberationSans-Bold.ttf", "LiberationSans-Italic.ttf", "LiberationSans-BoldItalic.ttf"],
       ],
       [
-        ["/usr/share/fonts/truetype/liberation", "/usr/share/fonts/liberation-mono", "/usr/share/fonts/liberation", "/usr/local/share/fonts"],
+        ["/usr/share/fonts/truetype/liberation", "/usr/share/fonts/truetype/liberation2", "/usr/share/fonts/liberation-mono", "/usr/share/fonts/liberation", "/usr/local/share/fonts"],
         ["LiberationMono-Regular.ttf", "LiberationMono-Bold.ttf", "LiberationMono-Italic.ttf", "LiberationMono-BoldItalic.ttf"],
       ],
       [
@@ -711,12 +716,11 @@ async function discoverSystemFonts({ platform = process.platform, env = process.
   return walkFontDirectories(systemFontDirectories(platform, env));
 }
 
-const NON_CORE_STYLES = /\b(?:thin|extralight|ultralight|light|demilight|medium|semibold|demibold|extrabold|ultrabold|black|heavy)\b/i;
-
-function isCoreStyle(styles) {
-  if (!styles || styles.length === 0) return true;
-  if (styles.some((s) => NON_CORE_STYLES.test(s))) return false;
-  return styles.some((s) => s === "regular" || s === "bold" || s === "italic" || s === "bold italic" || s === "roman" || s === "book" || s === "normal");
+function coreStyles(styles) {
+  const normalized = (styles?.length ? styles : ["regular"]).map((style) => style
+    .toLowerCase().replace(/[\s_-]+/g, "").replace("oblique", "italic")
+    .replace(/^(?:roman|book|normal)$/, "regular").replace(/^italicbold$/, "bolditalic"));
+  return normalized.filter((style) => ["regular", "bold", "italic", "bolditalic"].includes(style));
 }
 
 const CJK_FAMILY_SET = new Set([
@@ -734,85 +738,53 @@ function isCjkFontEntry(entry) {
 
 function selectSystemFonts(discovered, requestedFonts = [], scripts) {
   const hasEastAsian = scripts ? Boolean(scripts.hasCjk || scripts.hasKana || scripts.hasHangul) : true;
-  const directTargets = new Set();
-
-  for (const raw of requestedFonts) {
-    const key = normalizeFontKey(raw);
-    if (key) directTargets.add(key);
+  const families = new Map();
+  for (const entry of discovered) {
+    if (!entry?.path || (!hasEastAsian && isCjkFontEntry(entry))) continue;
+    const styles = coreStyles(entry.styles);
+    for (const key of entry.families || []) {
+      if (!families.has(key)) families.set(key, { styles: new Set(), core: new Set(), other: new Set() });
+      const family = families.get(key);
+      for (const style of styles) family.styles.add(style);
+      (styles.length ? family.core : family.other).add(entry.path);
+    }
   }
 
-  const eligible = discovered.filter((entry) => {
-    if (!entry || !entry.path) return false;
-    if (scripts && !hasEastAsian && isCjkFontEntry(entry)) return false;
-    return true;
-  });
-
-  const coreFamilyIndex = new Set();
-  for (const entry of eligible) {
-    if (!isCoreStyle(entry.styles)) continue;
-    for (const fam of entry.families || []) coreFamilyIndex.add(fam);
-  }
-
-  const subTargets = new Set();
-  for (const key of directTargets) {
-    if (coreFamilyIndex.has(key)) continue;
-    const subs = FONT_SUBSTITUTIONS[key];
-    if (!subs) continue;
-    for (const sub of subs) {
-      if (coreFamilyIndex.has(sub)) {
-        subTargets.add(sub);
-        break;
+  const requested = new Set(requestedFonts.map(normalizeFontKey).filter(Boolean));
+  const selected = new Set();
+  const selectedEastAsian = new Set();
+  const extra = new Set();
+  for (const key of requested) {
+    if (key === "notosanssc") continue;
+    const original = families.get(key);
+    const eastAsian = isCjkFontEntry({ families: [key] });
+    let chosen = original;
+    for (const substitute of FONT_SUBSTITUTIONS[key] ?? []) {
+      if (substitute === "notosanssc") continue;
+      const candidate = families.get(substitute);
+      if (!candidate?.core.size) continue;
+      if (!chosen?.core.size) {
+        chosen = candidate;
+      } else if (!eastAsian && candidate.styles.has("regular") &&
+        candidate.styles.size > chosen.styles.size &&
+        [...chosen.styles].every((style) => candidate.styles.has(style))) {
+        chosen = candidate;
       }
+      if (eastAsian || chosen.styles.size === 4) break;
+    }
+    if (chosen) {
+      const target = eastAsian ? selectedEastAsian : selected;
+      for (const path of chosen.core) target.add(path);
+      if (chosen === original) for (const path of chosen.other) extra.add(path);
     }
   }
 
-  const tier1 = [];
-  const tier2 = [];
-  const tier3 = [];
-  const seen = new Set();
-
-  for (const entry of eligible) {
-    if (seen.has(entry.path)) continue;
-    const families = entry.families || [];
-    const coreStyle = isCoreStyle(entry.styles);
-
-    if (families.some((f) => directTargets.has(f))) {
-      seen.add(entry.path);
-      tier1.push({ entry, score: coreStyle ? 0 : 1 });
-    } else if (coreStyle && families.some((f) => subTargets.has(f))) {
-      seen.add(entry.path);
-      tier2.push({ entry, score: 0 });
+  if (selected.size === 0) {
+    for (const family of LATIN_BASELINE_FAMILIES) {
+      for (const path of families.get(family)?.core ?? []) selected.add(path);
     }
   }
-
-  tier1.sort((a, b) => a.score - b.score);
-
-  const selected = [...tier1, ...tier2];
-  if (selected.length === 0) {
-    const latinTargets = new Set(LATIN_BASELINE_FAMILIES);
-    for (const entry of eligible) {
-      if (seen.has(entry.path) || !isCoreStyle(entry.styles)) continue;
-      if ((entry.families || []).some((f) => latinTargets.has(f))) {
-        seen.add(entry.path);
-        tier3.push({ entry, score: 0 });
-      }
-    }
-  }
-
-  if (scripts?.hasCjk && !selected.some((item) => isCjkFontEntry(item.entry))) {
-    const fallbackCjk = CJK_BASELINE_FAMILIES.find((fam) => coreFamilyIndex.has(fam));
-    if (fallbackCjk) {
-      for (const entry of eligible) {
-        if (seen.has(entry.path) || !isCoreStyle(entry.styles)) continue;
-        if ((entry.families || []).includes(fallbackCjk)) {
-          seen.add(entry.path);
-          tier3.push({ entry, score: 0 });
-        }
-      }
-    }
-  }
-
-  return [...selected, ...tier3].map((item) => item.entry.path);
+  return [...new Set([...selected, ...selectedEastAsian, ...extra])];
 }
 
 async function readSelectedFonts(paths, {

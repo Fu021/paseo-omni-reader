@@ -1072,6 +1072,7 @@ test("resolves cross-platform system font candidates and embeds serif/bold faces
       `<w:p><w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/></w:rPr><w:t>China’s serif body</w:t></w:r></w:p>` +
       `<w:p><w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/><w:b/></w:rPr><w:t>Bold serif heading</w:t></w:r></w:p>` +
       `<w:p><w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/><w:i/></w:rPr><w:t>Italic serif</w:t></w:r></w:p>` +
+      `<w:p><w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/><w:b/><w:i/></w:rPr><w:t>Bold italic serif</w:t></w:r></w:p>` +
       `<w:p><w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:b/></w:rPr><w:t>Bold sans</w:t></w:r></w:p>` +
       `<w:p><w:r><w:rPr><w:rFonts w:eastAsia="Noto Sans SC"/></w:rPr><w:t>中文排版验收</w:t></w:r></w:p>` +
       `</w:body></w:document>`,
@@ -1092,15 +1093,20 @@ test("resolves cross-platform system font candidates and embeds serif/bold faces
   const fonts = [...pdf.toString("latin1").matchAll(/\/BaseFont\s*\/([^\s/>]+)/g)].map((match) => match[1]);
   assert.ok(fonts.some((name) => /NotoSansSC-Regular/.test(name)), `expected Noto Sans SC fallback in ${fonts.join(", ")}`);
 
+  const candidates = systemFontPaths();
+  if (process.env.OMNI_TEST_FONT_DIR) candidates.push(join(process.env.OMNI_TEST_FONT_DIR, "LiberationSerif-Bold.ttf"));
   const hasHostSerif = (await Promise.all(
-    systemFontPaths().filter((font) => /LiberationSerif-Bold|Times New Roman Bold|timesbd\.ttf/i.test(font))
+    candidates.filter((font) => /LiberationSerif-Bold|Times New Roman Bold|timesbd\.ttf/i.test(font))
       .map((font) => access(font).then(() => true, () => false)),
   )).some(Boolean);
+  if (process.env.OMNI_TEST_SYSTEM_FONTS === "1") assert.ok(hasHostSerif, "CI requires a Liberation Serif font");
   if (hasHostSerif) {
     assert.ok(fonts.some((name) => /(?:LiberationSerif|TimesNewRoman)(?:-Bold|PS-BoldMT)/i.test(name)),
       `expected bold serif font in ${fonts.join(", ")}`);
     assert.ok(fonts.some((name) => /(?:LiberationSerif|TimesNewRoman)(?:-Italic|PS-ItalicMT)/i.test(name)),
       `expected italic serif font in ${fonts.join(", ")}`);
+    assert.ok(fonts.some((name) => /(?:LiberationSerif|TimesNewRoman)(?:-BoldItalic|PS-BoldItalicMT)/i.test(name)),
+      `expected bold italic serif font in ${fonts.join(", ")}`);
     assert.ok(fonts.some((name) => /(?:LiberationSans|Arial)(?:-Bold|PS-BoldMT|-BoldMT)/i.test(name)),
       `expected bold sans font in ${fonts.join(", ")}`);
   }
@@ -1164,7 +1170,11 @@ test("extracts requested Office fonts, prioritizes substitutions, and enforces m
   );
   const stylesXml = strToU8(
     `<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
-    `<w:style w:type="paragraph" w:styleId="Normal" w:default="1"><w:rPr><w:rFonts w:ascii="Georgia"/></w:rPr></w:style>` +
+    `<w:style w:type="paragraph" w:styleId="Base"><w:rPr><w:rFonts w:ascii="Georgia"/></w:rPr></w:style>` +
+    `<w:style w:type="paragraph" w:styleId="Normal" w:default="true"><w:basedOn w:val="Base"/></w:style>` +
+    `<w:style w:type="paragraph" w:styleId="Inherited"><w:basedOn w:val="Parent"/></w:style>` +
+    `<w:style w:type="paragraph" w:styleId="Parent"><w:basedOn w:val="Grandparent"/><w:rPr><w:rFonts w:ascii="Cambria"/></w:rPr></w:style>` +
+    `<w:style w:type="paragraph" w:styleId="Grandparent"><w:basedOn w:val="Inherited"/><w:rPr><w:rFonts w:ascii="Tahoma"/></w:rPr></w:style>` +
     `<w:style w:type="paragraph" w:styleId="UnusedCode"><w:rPr><w:rFonts w:ascii="Consolas"/></w:rPr></w:style>` +
     `</w:styles>`,
   );
@@ -1176,7 +1186,7 @@ test("extracts requested Office fonts, prioritizes substitutions, and enforces m
   const latinOnlyDocx = Buffer.from(zipSync({
     "word/document.xml": strToU8(
       `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>` +
-      `<w:p><w:pPr><w:pStyle w:val="Normal"/></w:pPr><w:r><w:rPr><w:lang w:eastAsia="en-US"/><w:rFonts w:ascii="Times New Roman" w:eastAsia="宋体"/></w:rPr><w:t>Hi</w:t></w:r></w:p>` +
+      `<w:p><w:pPr><w:pStyle w:val='Inherited'/></w:pPr><w:r><w:rPr><w:lang w:eastAsia="en-US"/><w:rFonts w:ascii="Times New Roman" w:eastAsia="宋体"/></w:rPr><w:t>Hi</w:t></w:r></w:p>` +
       `</w:body></w:document>`,
     ),
     "word/styles.xml": stylesXml,
@@ -1188,6 +1198,8 @@ test("extracts requested Office fonts, prioritizes substitutions, and enforces m
   assert.ok(latinInfo.fonts.has("Times New Roman"));
   assert.ok(latinInfo.fonts.has("Calibri"));
   assert.ok(latinInfo.fonts.has("Georgia"));
+  assert.ok(latinInfo.fonts.has("Cambria"));
+  assert.ok(latinInfo.fonts.has("Tahoma"));
   assert.equal(latinInfo.fonts.has("宋体"), false);
   assert.equal(latinInfo.fonts.has("SimSun"), false);
   assert.equal(latinInfo.fonts.has("Consolas"), false);
@@ -1220,8 +1232,8 @@ test("extracts requested Office fonts, prioritizes substitutions, and enforces m
     { path: "/fonts/LiberationSerif-Regular.ttf", families: ["liberationserif"], styles: ["regular"] },
   ], ["宋体", "Times New Roman"], { hasCjk: true, hasKana: false, hasHangul: false });
   assert.deepEqual(selected, [
-    "/fonts/NotoSerifCJK-Regular.ttc",
     "/fonts/LiberationSerif-Regular.ttf",
+    "/fonts/NotoSerifCJK-Regular.ttc",
   ]);
 
   const selectedLatinOnly = selectSystemFonts([
@@ -1229,6 +1241,29 @@ test("extracts requested Office fonts, prioritizes substitutions, and enforces m
     { path: "/fonts/LiberationSerif-Regular.ttf", families: ["liberationserif"], styles: ["regular"] },
   ], ["Times New Roman"], { hasCjk: false, hasKana: false, hasHangul: false });
   assert.deepEqual(selectedLatinOnly, ["/fonts/LiberationSerif-Regular.ttf"]);
+  const mixedScripts = { hasCjk: true, hasKana: false, hasHangul: false };
+  const discovered = [
+    { path: "/fonts/times.ttf", families: ["timesnewroman"], styles: ["regular"] },
+    { path: "/fonts/NotoSansSC-Regular.otf", families: ["notosanssc"], styles: ["regular"] },
+    { path: "/fonts/NotoSerifCJK-Regular.ttc", families: ["notoserifcjksc"], styles: ["regular"] },
+    { path: "/fonts/LiberationSerif-Regular.ttf", families: ["liberationserif"], styles: ["regular"] },
+    { path: "/fonts/LiberationSerif-Bold.ttf", families: ["liberationserif"], styles: ["bold"] },
+    { path: "/fonts/LiberationSerif-Italic.ttf", families: ["liberationserif"], styles: ["italic"] },
+    { path: "/fonts/LiberationSerif-BoldItalic.ttf", families: ["liberationserif"], styles: ["bold italic"] },
+    { path: "/fonts/DejaVuSansMono.ttf", families: ["dejavusansmono"], styles: ["book"] },
+    { path: "/fonts/DejaVuSansMono-Oblique.ttf", families: ["dejavusansmono"], styles: ["oblique"] },
+    { path: "/fonts/DejaVuSansMono-BoldOblique.ttf", families: ["dejavusansmono"], styles: ["bold oblique"] },
+  ];
+  assert.deepEqual(selectSystemFonts(discovered, ["Times New Roman", "Noto Sans SC"], mixedScripts), [
+    "/fonts/LiberationSerif-Regular.ttf", "/fonts/LiberationSerif-Bold.ttf",
+    "/fonts/LiberationSerif-Italic.ttf", "/fonts/LiberationSerif-BoldItalic.ttf",
+  ]);
+  assert.deepEqual(selectSystemFonts(discovered, ["Courier New"]), [
+    "/fonts/DejaVuSansMono.ttf", "/fonts/DejaVuSansMono-Oblique.ttf", "/fonts/DejaVuSansMono-BoldOblique.ttf",
+  ]);
+  assert.deepEqual(selectSystemFonts([...discovered, {
+    path: "/fonts/times-complete.ttc", families: ["timesnewroman"], styles: ["bold", "italic", "bold italic", "light"],
+  }], ["Times New Roman"], mixedScripts), ["/fonts/times.ttf", "/fonts/times-complete.ttc"]);
 
   const buildSfntWithNameTable = (records: Array<{ platformID: number; encodingID: number; nameID: number; text: string }>) => {
     const strings: Buffer[] = [];

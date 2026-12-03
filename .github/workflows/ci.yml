@@ -39,6 +39,10 @@ jobs:
           path: ~/.npm
           key: node-cache-${{ runner.os }}-x64-npm-${{ hashFiles('package-lock.json') }}
           restore-keys: node-cache-${{ runner.os }}-x64-npm-
+      - name: Install fonts for Office rendering regression
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y fonts-liberation
       - name: Set up the Rust WASM build
         run: |
           rustup target add wasm32-unknown-unknown
@@ -57,6 +61,8 @@ jobs:
       - run: npm ci --include=dev --ignore-scripts
       - run: npm run typecheck
       - run: npm test
+        env:
+          OMNI_TEST_SYSTEM_FONTS: "1"
       - run: npm run test:office
       - name: Open and navigate near-limit documents
         if: matrix.node == 24

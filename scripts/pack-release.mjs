@@ -52,6 +52,7 @@ const metadata = JSON.parse(readFileSync("package.json", "utf8"));
 for (const path of [
   "paseo-plugin.json", "index.client.tsx", "index.server.ts", "OVERVIEW.md", "OVERVIEW.zh-CN.md",
   "server/generated/math-worker.ts", "server/generated/document-worker.ts", "server/office-worker.cjs",
+  "server/office-fonts.cjs",
   "server/generated/rust-reader.cjs", "server/generated/rust-reader_bg.wasm",
   ...["APACHE", "IJG", "MIT"].map((name) => `server/generated/jpeg-encoder-LICENSE-${name}.txt`),
   "server/generated/KaTeX-OFL.txt", "server/generated/KaTeX-FONT_NOTICE.txt",

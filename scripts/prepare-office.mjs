@@ -10,6 +10,7 @@ const source = `export default ${JSON.stringify(directory)};\n`;
 
 await Promise.all([
   access(new URL("server/office-worker.cjs", root)),
+  access(new URL("server/office-fonts.cjs", root)),
   access(new URL("server/generated/rust-reader.cjs", root)),
   access(new URL("server/generated/rust-reader_bg.wasm", root)),
   access(new URL("server/generated/NotoSansSC-Regular.otf", root)),

@@ -11,7 +11,7 @@ Read inline fractions, centered equations, and Chinese text in formulas. Click o
 - **PDF, Word, and PowerPoint** offer continuous pages, zoom, page jumps, and search and selection where there’s a text layer. PowerPoint includes slide thumbnails.
 - **Excel** offers wrapped cells, sheet tabs, cell address search, and separate row and column freezing.
 
-The Paseo host reads supported files in the current workspace, prepares preview data locally, and sends it to the client over the Paseo connection. The plugin uses no external rendering service.
+The Paseo host reads supported workspace files and sends locally rendered previews over the Paseo connection. Word and PowerPoint can use fonts installed on that host, with a bundled Simplified Chinese fallback. The plugin uses no external rendering service.
 
 In Paseo Desktop, **Open externally** opens the original file in the system’s default app for local workspaces. Browsers and remote desktop workspaces offer **Download**. On iOS and Android, **Open externally** uses the system share sheet when available.
 
