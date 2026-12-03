@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { createRequire } from "node:module";
+import { access, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { strToU8, zipSync } from "fflate";
@@ -1039,5 +1041,298 @@ test("parses OOXML .rels and XML parts with a leading UTF-8 BOM for formatted Of
     office.stop();
     engine.stop();
     await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test("resolves cross-platform system font candidates and embeds serif/bold faces in DOCX previews", async () => {
+  const require = createRequire(import.meta.url);
+  const workerPath = join(process.cwd(), "server", "office-worker.cjs");
+  const { systemFontPaths } = require(workerPath) as {
+    systemFontPaths: (platform?: string, env?: Record<string, string | undefined>) => string[];
+  };
+  assert.ok(systemFontPaths("linux").some((font) => font.endsWith("LiberationSerif-Bold.ttf")));
+  assert.ok(systemFontPaths("darwin").some((font) => font.endsWith("Times New Roman Bold.ttf")));
+  assert.ok(systemFontPaths("win32", { WINDIR: "D:\\Windows" }).includes("D:\\Windows\\Fonts\\timesbd.ttf"));
+
+  const office = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+  const docx = Buffer.from(zipSync({
+    "[Content_Types].xml": strToU8(
+      `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+      `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
+      `<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>` +
+      `</Types>`,
+    ),
+    "_rels/.rels": strToU8(
+      `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+      `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>` +
+      `</Relationships>`,
+    ),
+    "word/document.xml": strToU8(
+      `<w:document xmlns:w="${office}"><w:body>` +
+      `<w:p><w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/></w:rPr><w:t>China’s serif body</w:t></w:r></w:p>` +
+      `<w:p><w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/><w:b/></w:rPr><w:t>Bold serif heading</w:t></w:r></w:p>` +
+      `<w:p><w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/><w:i/></w:rPr><w:t>Italic serif</w:t></w:r></w:p>` +
+      `<w:p><w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:b/></w:rPr><w:t>Bold sans</w:t></w:r></w:p>` +
+      `<w:p><w:r><w:rPr><w:rFonts w:eastAsia="Noto Sans SC"/></w:rPr><w:t>中文排版验收</w:t></w:r></w:p>` +
+      `</w:body></w:document>`,
+    ),
+  }));
+
+  const pdf = await new Promise<Buffer>((resolve, reject) => {
+    const worker = execFile(process.execPath, [workerPath, "docx", String(docx.byteLength)], {
+      encoding: "buffer",
+      maxBuffer: 16 * 1024 * 1024,
+    }, (error, stdout) => {
+      if (error) reject(error);
+      else resolve(stdout);
+    });
+    worker.stdin?.end(docx);
+  });
+
+  const fonts = [...pdf.toString("latin1").matchAll(/\/BaseFont\s*\/([^\s/>]+)/g)].map((match) => match[1]);
+  assert.ok(fonts.some((name) => /NotoSansSC-Regular/.test(name)), `expected Noto Sans SC fallback in ${fonts.join(", ")}`);
+
+  const hasHostSerif = (await Promise.all(
+    systemFontPaths().filter((font) => /LiberationSerif-Bold|Times New Roman Bold|timesbd\.ttf/i.test(font))
+      .map((font) => access(font).then(() => true, () => false)),
+  )).some(Boolean);
+  if (hasHostSerif) {
+    assert.ok(fonts.some((name) => /(?:LiberationSerif|TimesNewRoman)(?:-Bold|PS-BoldMT)/i.test(name)),
+      `expected bold serif font in ${fonts.join(", ")}`);
+    assert.ok(fonts.some((name) => /(?:LiberationSerif|TimesNewRoman)(?:-Italic|PS-ItalicMT)/i.test(name)),
+      `expected italic serif font in ${fonts.join(", ")}`);
+    assert.ok(fonts.some((name) => /(?:LiberationSans|Arial)(?:-Bold|PS-BoldMT|-BoldMT)/i.test(name)),
+      `expected bold sans font in ${fonts.join(", ")}`);
+  }
+
+  const folder = await mkdtemp(join(tmpdir(), "omni-office-fonts-"));
+  const engine = createEngine();
+  const officePreview = createOfficePreview(engine);
+  const path = join(folder, "fonts.docx");
+  try {
+    await writeFile(path, docx);
+    let layout = await officePreview.layoutStatus(folder, path);
+    while (layout === "loading") layout = await officePreview.layoutStatus(folder, path);
+    assert.ok(Array.isArray(layout) && layout.reduce((count, group) => count + group.count, 0) >= 1);
+    const page = await officePreview.text(folder, path, 1);
+    assert.match(page?.text ?? "", /China’s serif body/);
+    assert.match(page?.text ?? "", /中文排版验收/);
+  } finally {
+    officePreview.stop();
+    engine.stop();
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test("extracts requested Office fonts, prioritizes substitutions, and enforces memory caps", async () => {
+  const require = createRequire(import.meta.url);
+  const fontsModulePath = join(process.cwd(), "server", "office-fonts.cjs");
+  const {
+    extractDocumentFontInfo,
+    extractDocumentFonts,
+    readFontNameTableMetadata,
+    readSelectedFonts,
+    selectSystemFonts,
+    systemFontDirectories,
+  } = require(fontsModulePath) as {
+    extractDocumentFontInfo: (content: Buffer, extension: string) => Promise<{
+      fonts: Set<string>;
+      scripts: { hasCjk: boolean; hasKana: boolean; hasHangul: boolean };
+    }>;
+    extractDocumentFonts: (content: Buffer, extension: string) => Promise<Set<string>>;
+    readFontNameTableMetadata: (filePath: string) => Promise<{ path: string; families: string[]; styles: string[] } | null>;
+    readSelectedFonts: (paths: string[], options?: { maxFileBytes?: number; maxTotalBytes?: number; maxFiles?: number }) => Promise<Buffer[]>;
+    selectSystemFonts: (
+      discovered: Array<{ path: string; families: string[]; styles: string[] }>,
+      requested: string[],
+      scripts?: { hasCjk: boolean; hasKana: boolean; hasHangul: boolean },
+    ) => string[];
+    systemFontDirectories: (platform?: string, env?: Record<string, string | undefined>) => string[];
+  };
+
+  assert.ok(systemFontDirectories("linux", { HOME: "/home/tester" }).includes("/usr/share/fonts"));
+  assert.ok(systemFontDirectories("linux", { HOME: "/home/tester" }).includes("/home/tester/.local/share/fonts"));
+  assert.ok(systemFontDirectories("darwin", { HOME: "/Users/tester" }).includes("/System/Library/Fonts"));
+  assert.ok(systemFontDirectories("darwin", { HOME: "/Users/tester" }).includes("/Users/tester/Library/Fonts"));
+  assert.ok(systemFontDirectories("win32", { WINDIR: "D:\\Windows", LOCALAPPDATA: "D:\\Users\\t\\AppData\\Local" }).includes("D:\\Windows\\Fonts"));
+
+  const themeXml = strToU8(
+    `<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:fontScheme><a:majorFont>` +
+    `<a:latin typeface="Calibri"/><a:ea typeface="ＭＳ 明朝"/>` +
+    `<a:font script="Hans" typeface="宋体"/><a:font script="Jpan" typeface="ＭＳ ゴシック"/><a:font script="Hang" typeface="맑은 고딕"/>` +
+    `</a:majorFont></a:fontScheme></a:theme>`,
+  );
+  const stylesXml = strToU8(
+    `<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
+    `<w:style w:type="paragraph" w:styleId="Normal" w:default="1"><w:rPr><w:rFonts w:ascii="Georgia"/></w:rPr></w:style>` +
+    `<w:style w:type="paragraph" w:styleId="UnusedCode"><w:rPr><w:rFonts w:ascii="Consolas"/></w:rPr></w:style>` +
+    `</w:styles>`,
+  );
+  const fontTableXml = strToU8(
+    `<w:fonts xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
+    `<w:font w:name="SimSun"/><w:font w:name="Symbol"/></w:fonts>`,
+  );
+
+  const latinOnlyDocx = Buffer.from(zipSync({
+    "word/document.xml": strToU8(
+      `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>` +
+      `<w:p><w:pPr><w:pStyle w:val="Normal"/></w:pPr><w:r><w:rPr><w:lang w:eastAsia="en-US"/><w:rFonts w:ascii="Times New Roman" w:eastAsia="宋体"/></w:rPr><w:t>Hi</w:t></w:r></w:p>` +
+      `</w:body></w:document>`,
+    ),
+    "word/styles.xml": stylesXml,
+    "word/fontTable.xml": fontTableXml,
+    "word/theme/theme1.xml": themeXml,
+  }));
+  const latinInfo = await extractDocumentFontInfo(latinOnlyDocx, "docx");
+  assert.deepEqual(latinInfo.scripts, { hasCjk: false, hasKana: false, hasHangul: false });
+  assert.ok(latinInfo.fonts.has("Times New Roman"));
+  assert.ok(latinInfo.fonts.has("Calibri"));
+  assert.ok(latinInfo.fonts.has("Georgia"));
+  assert.equal(latinInfo.fonts.has("宋体"), false);
+  assert.equal(latinInfo.fonts.has("SimSun"), false);
+  assert.equal(latinInfo.fonts.has("Consolas"), false);
+  assert.equal(latinInfo.fonts.has("ＭＳ 明朝"), false);
+  assert.equal(latinInfo.fonts.has("ＭＳ ゴシック"), false);
+  assert.equal(latinInfo.fonts.has("맑은 고딕"), false);
+  assert.equal(latinInfo.fonts.has("en-US"), false);
+
+  const cjkDocx = Buffer.from(zipSync({
+    "word/document.xml": strToU8(
+      `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>` +
+      `<w:p><w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:eastAsia="宋体"/></w:rPr><w:t>你好 Hi</w:t></w:r></w:p>` +
+      `</w:body></w:document>`,
+    ),
+    "word/theme/theme1.xml": themeXml,
+  }));
+  const cjkInfo = await extractDocumentFontInfo(cjkDocx, "docx");
+  assert.deepEqual(cjkInfo.scripts, { hasCjk: true, hasKana: false, hasHangul: false });
+  assert.ok(cjkInfo.fonts.has("Times New Roman"));
+  assert.ok(cjkInfo.fonts.has("宋体"));
+  assert.ok(cjkInfo.fonts.has("Calibri"));
+  assert.equal(cjkInfo.fonts.has("ＭＳ ゴシック"), false);
+  assert.equal(cjkInfo.fonts.has("맑은 고딕"), false);
+  assert.equal((await extractDocumentFonts(Buffer.from("not-a-zip"), "docx")).size, 0);
+
+  const selected = selectSystemFonts([
+    { path: "/fonts/Unrelated.ttf", families: ["unrelatedfont"], styles: ["regular"] },
+    { path: "/fonts/NotoSerifCJK-Regular.ttc", families: ["notoserifcjksc"], styles: ["regular"] },
+    { path: "/fonts/NotoSerifCJK-Thin.ttc", families: ["notoserifcjksc"], styles: ["thin"] },
+    { path: "/fonts/LiberationSerif-Regular.ttf", families: ["liberationserif"], styles: ["regular"] },
+  ], ["宋体", "Times New Roman"], { hasCjk: true, hasKana: false, hasHangul: false });
+  assert.deepEqual(selected, [
+    "/fonts/NotoSerifCJK-Regular.ttc",
+    "/fonts/LiberationSerif-Regular.ttf",
+  ]);
+
+  const selectedLatinOnly = selectSystemFonts([
+    { path: "/fonts/NotoSerifCJK-Regular.ttc", families: ["notoserifcjksc"], styles: ["regular"] },
+    { path: "/fonts/LiberationSerif-Regular.ttf", families: ["liberationserif"], styles: ["regular"] },
+  ], ["Times New Roman"], { hasCjk: false, hasKana: false, hasHangul: false });
+  assert.deepEqual(selectedLatinOnly, ["/fonts/LiberationSerif-Regular.ttf"]);
+
+  const buildSfntWithNameTable = (records: Array<{ platformID: number; encodingID: number; nameID: number; text: string }>) => {
+    const strings: Buffer[] = [];
+    let strOffset = 0;
+    const recBufs = records.map((rec) => {
+      const encoded = rec.platformID === 1
+        ? Buffer.from(rec.text, "latin1")
+        : (() => {
+            const b = Buffer.from(rec.text, "utf16le");
+            b.swap16();
+            return b;
+          })();
+      const entry = Buffer.alloc(12);
+      entry.writeUInt16BE(rec.platformID, 0);
+      entry.writeUInt16BE(rec.encodingID, 2);
+      entry.writeUInt16BE(0x0409, 4);
+      entry.writeUInt16BE(rec.nameID, 6);
+      entry.writeUInt16BE(encoded.length, 8);
+      entry.writeUInt16BE(strOffset, 10);
+      strings.push(encoded);
+      strOffset += encoded.length;
+      return entry;
+    });
+    const nameHeader = Buffer.alloc(6);
+    nameHeader.writeUInt16BE(0, 0);
+    nameHeader.writeUInt16BE(records.length, 2);
+    const stringStorageOffset = 6 + records.length * 12;
+    nameHeader.writeUInt16BE(stringStorageOffset, 4);
+    const nameTable = Buffer.concat([nameHeader, ...recBufs, ...strings]);
+
+    const sfntOffsetTable = Buffer.alloc(12);
+    sfntOffsetTable.writeUInt32BE(0x00010000, 0);
+    sfntOffsetTable.writeUInt16BE(1, 4);
+    const tableRecord = Buffer.alloc(16);
+    tableRecord.write("name", 0, "ascii");
+    tableRecord.writeUInt32BE(12 + 16, 8);
+    tableRecord.writeUInt32BE(nameTable.length, 12);
+    return Buffer.concat([sfntOffsetTable, tableRecord, nameTable]);
+  };
+
+  const tempDir = await mkdtemp(join(tmpdir(), "omni-font-caps-"));
+  try {
+    const ttfPath = join(tempDir, "weirdname.ttf");
+    await writeFile(ttfPath, buildSfntWithNameTable([
+      { platformID: 3, encodingID: 1, nameID: 1, text: "Microsoft YaHei" },
+      { platformID: 3, encodingID: 1, nameID: 16, text: "微软雅黑" },
+      { platformID: 3, encodingID: 1, nameID: 2, text: "Bold" },
+    ]));
+    const ttfMeta = await readFontNameTableMetadata(ttfPath);
+    assert.ok(ttfMeta);
+    assert.ok(ttfMeta.families.includes("microsoftyahei"));
+    assert.ok(ttfMeta.families.includes("微软雅黑"));
+    assert.deepEqual(ttfMeta.styles, ["bold"]);
+
+    const face1 = buildSfntWithNameTable([
+      { platformID: 1, encodingID: 0, nameID: 1, text: "SimSun" },
+      { platformID: 3, encodingID: 1, nameID: 1, text: "宋体" },
+      { platformID: 3, encodingID: 1, nameID: 2, text: "Regular" },
+    ]);
+    const face2 = buildSfntWithNameTable([
+      { platformID: 3, encodingID: 1, nameID: 1, text: "NSimSun" },
+      { platformID: 3, encodingID: 1, nameID: 1, text: "新宋体" },
+      { platformID: 3, encodingID: 1, nameID: 2, text: "Regular" },
+    ]);
+    const ttcHeaderSize = 12 + 2 * 4;
+    const face1Offset = ttcHeaderSize;
+    const face2Offset = ttcHeaderSize + face1.length;
+    // Patch table offsets inside face1 and face2 to be absolute file offsets
+    face1.writeUInt32BE(face1Offset + 12 + 16, 12 + 8);
+    face2.writeUInt32BE(face2Offset + 12 + 16, 12 + 8);
+    const ttcHeader = Buffer.alloc(ttcHeaderSize);
+    ttcHeader.write("ttcf", 0, "ascii");
+    ttcHeader.writeUInt16BE(1, 4);
+    ttcHeader.writeUInt16BE(0, 6);
+    ttcHeader.writeUInt32BE(2, 8);
+    ttcHeader.writeUInt32BE(face1Offset, 12);
+    ttcHeader.writeUInt32BE(face2Offset, 16);
+    const ttcPath = join(tempDir, "collection.ttc");
+    await writeFile(ttcPath, Buffer.concat([ttcHeader, face1, face2]));
+    const ttcMeta = await readFontNameTableMetadata(ttcPath);
+    assert.ok(ttcMeta);
+    assert.ok(ttcMeta.families.includes("simsun"));
+    assert.ok(ttcMeta.families.includes("宋体"));
+    assert.ok(ttcMeta.families.includes("nsimsun"));
+    assert.ok(ttcMeta.families.includes("新宋体"));
+    assert.deepEqual(ttcMeta.styles, ["regular"]);
+
+    const badFontPath = join(tempDir, "broken.ttf");
+    await writeFile(badFontPath, Buffer.from("not-a-font"));
+    assert.equal(await readFontNameTableMetadata(badFontPath), null);
+
+    const smallA = join(tempDir, "a.ttf");
+    const smallB = join(tempDir, "b.ttf");
+    const hugeC = join(tempDir, "c.ttf");
+    await writeFile(smallA, Buffer.alloc(1024, 1));
+    await writeFile(smallB, Buffer.alloc(1024, 2));
+    await writeFile(hugeC, Buffer.alloc(4096, 3));
+    const loaded = await readSelectedFonts(
+      [join(tempDir, "missing.ttf"), hugeC, smallA, smallB],
+      { maxFileBytes: 2048, maxTotalBytes: 1500, maxFiles: 4 },
+    );
+    assert.equal(loaded.length, 1);
+    assert.equal(loaded[0].byteLength, 1024);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
   }
 });

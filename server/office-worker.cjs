@@ -1,5 +1,6 @@
 const { readFile } = require("node:fs/promises");
 const { join } = require("node:path");
+const { loadFontsForDocument, systemFontPaths } = require("./office-fonts.cjs");
 
 const fontName = "NotoSansSC-Regular.otf";
 
@@ -18,10 +19,18 @@ async function readInput(size) {
 async function renderOffice() {
   const [, , extension, size] = process.argv;
   const content = await readInput(Number(size));
+  const [bundledFont, systemFonts] = await Promise.all([
+    readFile(join(__dirname, "generated", fontName)),
+    loadFontsForDocument(content, extension),
+  ]);
   const { Office2PdfConverter } = require("../vendor/office2pdf/office2pdf.cjs");
   const converter = new Office2PdfConverter();
-  const font = await readFile(join(__dirname, "generated", fontName));
-  converter.registerFont(font);
+  for (const font of systemFonts) {
+    try {
+      converter.registerFont(font);
+    } catch {}
+  }
+  converter.registerFont(bundledFont);
   converter.setLastResortFontFamily("Noto Sans SC");
   const result = converter.convertToPdf(content, extension);
   try {
@@ -31,6 +40,10 @@ async function renderOffice() {
   }
 }
 
-renderOffice().catch(() => {
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  renderOffice().catch(() => {
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { systemFontPaths };
