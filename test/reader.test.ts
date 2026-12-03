@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { createRequire } from "node:module";
+import { access, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { strToU8, zipSync } from "fflate";
@@ -1037,6 +1039,86 @@ test("parses OOXML .rels and XML parts with a leading UTF-8 BOM for formatted Of
     assert.ok(Array.isArray(layout) && layout.reduce((count, group) => count + group.count, 0) >= 1);
   } finally {
     office.stop();
+    engine.stop();
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test("resolves cross-platform system font candidates and embeds serif/bold faces in DOCX previews", async () => {
+  const require = createRequire(import.meta.url);
+  const workerPath = join(process.cwd(), "server", "office-worker.cjs");
+  const { systemFontPaths } = require(workerPath) as {
+    systemFontPaths: (platform?: string, env?: Record<string, string | undefined>) => string[];
+  };
+  assert.ok(systemFontPaths("linux").some((font) => font.endsWith("LiberationSerif-Bold.ttf")));
+  assert.ok(systemFontPaths("darwin").some((font) => font.endsWith("Times New Roman Bold.ttf")));
+  assert.ok(systemFontPaths("win32", { WINDIR: "D:\\Windows" }).includes("D:\\Windows\\Fonts\\timesbd.ttf"));
+
+  const office = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+  const docx = Buffer.from(zipSync({
+    "[Content_Types].xml": strToU8(
+      `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+      `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
+      `<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>` +
+      `</Types>`,
+    ),
+    "_rels/.rels": strToU8(
+      `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+      `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>` +
+      `</Relationships>`,
+    ),
+    "word/document.xml": strToU8(
+      `<w:document xmlns:w="${office}"><w:body>` +
+      `<w:p><w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/></w:rPr><w:t>China’s serif body</w:t></w:r></w:p>` +
+      `<w:p><w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/><w:b/></w:rPr><w:t>Bold serif heading</w:t></w:r></w:p>` +
+      `<w:p><w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/><w:i/></w:rPr><w:t>Italic serif</w:t></w:r></w:p>` +
+      `<w:p><w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:b/></w:rPr><w:t>Bold sans</w:t></w:r></w:p>` +
+      `<w:p><w:r><w:rPr><w:rFonts w:eastAsia="Noto Sans SC"/></w:rPr><w:t>中文排版验收</w:t></w:r></w:p>` +
+      `</w:body></w:document>`,
+    ),
+  }));
+
+  const pdf = await new Promise<Buffer>((resolve, reject) => {
+    const worker = execFile(process.execPath, [workerPath, "docx", String(docx.byteLength)], {
+      encoding: "buffer",
+      maxBuffer: 16 * 1024 * 1024,
+    }, (error, stdout) => {
+      if (error) reject(error);
+      else resolve(stdout);
+    });
+    worker.stdin?.end(docx);
+  });
+
+  const fonts = [...pdf.toString("latin1").matchAll(/\/BaseFont\s*\/([^\s/>]+)/g)].map((match) => match[1]);
+  assert.ok(fonts.some((name) => /NotoSansSC-Regular/.test(name)), `expected Noto Sans SC fallback in ${fonts.join(", ")}`);
+
+  const hasHostSerif = (await Promise.all(
+    systemFontPaths().filter((font) => /LiberationSerif-Bold|Times New Roman Bold|timesbd\.ttf/i.test(font))
+      .map((font) => access(font).then(() => true, () => false)),
+  )).some(Boolean);
+  if (hasHostSerif) {
+    assert.ok(fonts.some((name) => /(?:LiberationSerif|TimesNewRoman)(?:-Bold|PS-BoldMT)/i.test(name)),
+      `expected bold serif font in ${fonts.join(", ")}`);
+    assert.ok(fonts.some((name) => /(?:LiberationSerif|TimesNewRoman)(?:-Italic|PS-ItalicMT)/i.test(name)),
+      `expected italic serif font in ${fonts.join(", ")}`);
+    assert.ok(fonts.some((name) => /(?:LiberationSans|Arial)(?:-Bold|PS-BoldMT|-BoldMT)/i.test(name)),
+      `expected bold sans font in ${fonts.join(", ")}`);
+  }
+
+  const folder = await mkdtemp(join(tmpdir(), "omni-office-fonts-"));
+  const engine = createEngine();
+  const officePreview = createOfficePreview(engine);
+  const path = join(folder, "fonts.docx");
+  try {
+    await writeFile(path, docx);
+    let layout = await officePreview.layoutStatus(folder, path);
+    while (layout === "loading") layout = await officePreview.layoutStatus(folder, path);
+    assert.ok(Array.isArray(layout) && layout.reduce((count, group) => count + group.count, 0) >= 1);
+    const page = await officePreview.text(folder, path, 1);
+    assert.match(page?.text ?? "", /China’s serif body/);
+    assert.match(page?.text ?? "", /中文排版验收/);
+  } finally {
+    officePreview.stop();
     engine.stop();
     await rm(folder, { recursive: true, force: true });
   }
