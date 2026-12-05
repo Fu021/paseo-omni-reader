@@ -15,6 +15,6 @@
 ## 发布
 
 - 经用户确认后推送 `main`。发布前同步 `package.json` 和 `package-lock.json` 的版本，运行 `npm run check:package -- --paseo` 并确认 GitHub CI 通过。
-- 用 `npm run pack:release` 生成发布包。npm 需要双重验证时走 `npm stage publish`，发起审批并把验证链接交给用户。公开后从 npm 安装验证。
+- `main` 的 CI 通过后，运行 `gh workflow run stage-npm.yml --ref main -f version=<版本>`。工作流验证并用 OIDC 暂存发布包。npm 的 Trusted Publisher 绑定 `Fu021/paseo-omni-reader` 的 `stage-npm.yml`，仅允许暂存。把 npm 网页审批入口发给用户一次。公开后核对工作流产物摘要，并从 npm 安装验证。
 - npm 新版本公开安装验证通过后，检查 [Paseo 市场](https://github.com/getpaseo/plugins)的当前固定版本与同版本 `bump` PR。已有审核 PR 时沿用，否则从 [Fu021/plugins](https://github.com/Fu021/plugins) fork 向 `getpaseo/plugins:main` 提交，只更新 `fu021/omni-reader` 的记录及官方流程要求的关联文件。按市场的 `README.md`、`BOTS.md` 和 `REVIEW.md` 生成并校验版本、下载地址和完整性，保留首次提交和上架时间。提交前运行 `npm test` 和 `npm run validate -- --online --changed`，把 npm 版本页与 PR 链接发给用户，等待维护者审核。
 - 市场保留 `OVERVIEW.md` 和 `OVERVIEW.zh-CN.md` 两份介绍，使用三张英文展示图。插件界面支持简体中文，其他语言回退到英文。

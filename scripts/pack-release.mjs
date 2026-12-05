@@ -7,10 +7,11 @@ import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { build } from "esbuild";
 
-const { values: { check, paseo } } = parseArgs({
-  options: { check: { type: "boolean" }, paseo: { type: "boolean" } },
+const { values: { check, paseo, keep } } = parseArgs({
+  options: { check: { type: "boolean" }, paseo: { type: "boolean" }, keep: { type: "boolean" } },
 });
 assert.ok(!paseo || check, "--paseo requires --check.");
+assert.ok(!keep || check, "--keep requires --check.");
 const npm = process.env.npm_execpath;
 assert.ok(npm, "Run npm run pack:release.");
 const root = process.cwd();
@@ -164,7 +165,8 @@ try {
     execFileSync(process.execPath, [tests], { cwd: home, env: environment, stdio: "inherit", timeout: 150_000 });
     console.log(`Installed ${release.id} offline and verified the bundled readers.`);
     if (paseo) checkPaseoInstallation(join(temporary, "daemon"), installed, manifest.id);
-  } else {
+  }
+  if (!check || keep) {
     copyFileSync(archive, join(root, release.filename));
     console.log(release.filename);
   }

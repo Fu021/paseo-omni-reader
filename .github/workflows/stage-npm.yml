@@ -1,0 +1,99 @@
+name: Stage npm release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version in package.json"
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: stage-npm-release
+  cancel-in-progress: false
+
+jobs:
+  package:
+    if: github.repository == 'Fu021/paseo-omni-reader' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Check version and CI
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from "node:assert/strict";
+          import { readFileSync } from "node:fs";
+          const version = process.env.RELEASE_VERSION;
+          assert.match(version, /^\d+\.\d+\.\d+$/);
+          const metadata = JSON.parse(readFileSync("package.json", "utf8"));
+          const lock = JSON.parse(readFileSync("package-lock.json", "utf8"));
+          assert.equal(metadata.name, "paseo-omni-reader");
+          assert.equal(metadata.version, version);
+          assert.equal(lock.version, version);
+          assert.equal(lock.packages[""].version, version);
+          NODE
+          run_id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml \
+            --branch main --event push --commit "$GITHUB_SHA" --status success \
+            --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [[ -z "$run_id" ]]; then
+            echo "::error::Reader CI must pass on the exact main commit before staging."
+            exit 1
+          fi
+      - name: Set up the Rust WASM build
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo install wasm-bindgen-cli --version 0.2.115 --locked
+      - run: npm ci --include=dev --ignore-scripts
+      - name: Build and verify the release archive
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          npm exec --yes --package=@getpaseo/cli@0.17.5 -- npm run check:package -- --paseo --keep
+          sha512sum "paseo-omni-reader-$RELEASE_VERSION.tgz" > SHA512SUMS
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: npm-release
+          path: |
+            paseo-omni-reader-${{ inputs.version }}.tgz
+            SHA512SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  stage:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: npm-release
+      - name: Stage the verified archive with npm
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          sha512sum --check SHA512SUMS
+          npm exec --yes --package=npm@11.21.3 -- npm stage publish \
+            "./paseo-omni-reader-$RELEASE_VERSION.tgz" --ignore-scripts --tag latest
+          echo "Omni Reader $RELEASE_VERSION is staged for maintainer approval on npm." >> "$GITHUB_STEP_SUMMARY"
