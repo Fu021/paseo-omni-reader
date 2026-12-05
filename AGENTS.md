@@ -4,6 +4,7 @@
 - 插件增强聊天中的 Markdown 和 LaTeX，提供 Markdown、PDF、Word、Excel、PowerPoint 的只读预览。最低支持版本以 `paseo-plugin.json` 为准，开发使用 Node.js 22 或以上。
 - `client/` 负责界面与交互，`server/` 负责文件读取和渲染，`shared/` 定义共享逻辑与 RPC 契约。`reader-test-fixtures/` 存放本地验收样例，由 Git 忽略。
 - 遇到复杂任务或连续追加、需要排队的任务时，自动创建 Goal，或将新增要求纳入正在进行的 Goal 并持续跟进。
+- 修改界面前查看 [DESIGN.md](DESIGN.md)，沿用 Paseo 宿主主题和已有阅览交互。
 
 ## 本机验证
 
