@@ -11,6 +11,7 @@ export const readerSettings = defineSettings({
   schema: z.object({
     inlineFormulaSize: formulaSize.default("100"),
     displayFormulaSize: formulaSize.default("100"),
+    showReplyToggle: z.boolean().default(true),
     shortcuts: z.partialRecord(z.enum([
       ...Object.keys(keyboardShortcuts) as KeyboardShortcut[],
       ...Object.keys(defaultModifiers) as ModifiedShortcut[],

@@ -1,6 +1,6 @@
 import { Fragment, useState } from "react";
 import { useSettings, useTranslation } from "@getpaseo/plugin/client";
-import { SettingsAction, SettingsCard, SettingsInput, SettingsSection, SettingsSelect } from "@getpaseo/plugin/client/ui";
+import { SettingsAction, SettingsCard, SettingsInput, SettingsSection, SettingsSelect, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { readerSettings } from "../shared/reader-settings";
 import { allowedShortcut, conflictingShortcut, defaultModifiers, keyboardShortcuts, modifierChoices, normalizeShortcut,
   type KeyboardShortcut, type ModifiedShortcut, type ReaderShortcuts } from "../shared/reader-shortcuts";
@@ -135,6 +135,17 @@ export function ReaderSettings() {
             actionLabel={t(settings.status === "invalid" ? "resetFormulaSize" : "reloadFormulaSize")} disabled={settings.saving}
             onPress={() => { void recover(); }} />
         )}
+      </SettingsCard>
+    </SettingsSection>
+    <SettingsSection title={t("readerSettings")}>
+      <SettingsCard>
+        <SettingsSwitch label={t("showReplyToggle")} hint={t("showReplyToggleHint")}
+          value={ready ? settings.values.showReplyToggle : true} disabled={disabled}
+          onValueChange={(value) => {
+            if (settings.status === "ready" && !settings.saving) {
+              void settings.save({ ...settings.values, showReplyToggle: value }, settings.revision);
+            }
+          }} />
       </SettingsCard>
     </SettingsSection>
     <SettingsSection title={t("keyboardSettings")} info={t("keyboardSettingsHint")}>

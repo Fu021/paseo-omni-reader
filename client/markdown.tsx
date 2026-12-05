@@ -445,6 +445,8 @@ export const RichMarkdown = memo(function RichMarkdown({ text: authored, theme, 
 function AssistantReader({ item, theme, layout, host, agentId, restored }:
   PluginTimelineItemProps<ReturnType<typeof messageSchema.parse>> & { restored: Set<string> }) {
   const { text, phase, messageId } = item.data;
+  const settings = useSettings(readerSettings);
+  const showToggle = settings.status !== "ready" || settings.values.showReplyToggle;
   const replyKey = messageId || phase !== "streaming"
     ? JSON.stringify([host.id, agentId, assistantReplyKey({ text, messageId })])
     : null;
@@ -461,15 +463,13 @@ function AssistantReader({ item, theme, layout, host, agentId, restored }:
     <>
       {plain ? <Markdown>{text}</Markdown>
         : <RichMarkdown text={text} theme={theme} compact={layout.compact} hostId={host.id} streaming={phase === "streaming"} />}
-      <Pressable testID="omni-reply-mode" accessibilityRole="button" accessibilityLabel={label}
-        hitSlop={4} onPress={() => setPlainOverride(!plain)} style={({ pressed }) => ({
-          alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 4,
-          marginTop: 8, height: 28, paddingHorizontal: 4, borderRadius: 6,
-          backgroundColor: pressed ? theme.colors.surface2 : "transparent",
-        })}>
-        <Icon name={plain ? "Sigma" : "CodeXml"} size={14} color={theme.colors.foregroundMuted} />
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{label}</Text>
-      </Pressable>
+      {showToggle && (
+        /* Negative bottom margin absorbs most of the host turn footer's 20px top margin. */
+        <View testID="omni-reply-mode" style={{ alignSelf: "flex-start", marginTop: 8, marginBottom: -12 }}>
+          <Control title={label} icon={plain ? "Type" : "Sparkles"} theme={theme}
+            compact={layout.compact} small onPress={() => setPlainOverride(!plain)} />
+        </View>
+      )}
     </>
   );
 }
