@@ -119,8 +119,9 @@ test("keeps one projected reply with the original text throughout streaming", ()
 });
 
 test("keeps independent whole percentages for both formula sizes", () => {
-  const defaults = { inlineFormulaSize: "100", displayFormulaSize: "100", shortcuts: {} };
+  const defaults = { inlineFormulaSize: "100", displayFormulaSize: "100", showReplyToggle: true, shortcuts: {} };
   assert.deepEqual(readerSettings.schema.parse({}), defaults);
+  assert.equal(readerSettings.schema.parse({ showReplyToggle: false }).showReplyToggle, false);
   for (const field of ["inlineFormulaSize", "displayFormulaSize"]) {
     for (const size of ["50", "101", "200"]) {
       assert.deepEqual(readerSettings.schema.parse({ [field]: size }), { ...defaults, [field]: size });
