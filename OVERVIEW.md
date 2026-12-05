@@ -6,6 +6,8 @@ Read LaTeX as replies stream and open workspace documents inside Paseo.
 
 Read inline fractions, centered equations, and Chinese text in formulas. Click or tap a formula to see and copy its LaTeX. Markdown offers syntax highlighting, whole-file search, and a split view with synchronized, numbered source.
 
+Open Codex visualization links to workspace HTML files in Paseo’s built-in viewer. ChatGPT-only references show a readable label with a prompt to view them in ChatGPT.
+
 ## File previews
 
 - **PDF, Word, and PowerPoint** offer continuous pages, zoom, page jumps, and search and selection where there’s a text layer. PowerPoint includes slide thumbnails.

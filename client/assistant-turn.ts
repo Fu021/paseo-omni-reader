@@ -1,4 +1,5 @@
 import type { PluginTimelineTransformerContribution } from "@getpaseo/plugin/client";
+import { hasCodexReferences } from "../shared/codex-references";
 import { markdownKind } from "../shared/contracts";
 import { findFormulas } from "../shared/markdown-math";
 
@@ -26,7 +27,8 @@ function canReplaceAssistant(text: string): boolean {
     !/^ {0,3}(?:`{3,}|~{3,})\s*(?:ui|app)\b/m.test(text);
 }
 
-export function shouldReplaceAssistant(text: string): boolean {
+export function shouldReplaceAssistant(text: string, streaming = false): boolean {
   return canReplaceAssistant(text) &&
-    (/(?:^|\n) {0,3}(?:`{3,}|~{3,})|\|[ \t]*:?-{2,}/.test(text) || findFormulas(text).length > 0);
+    (/(?:^|\n) {0,3}(?:`{3,}|~{3,})|\|[ \t]*:?-{2,}/.test(text) ||
+      hasCodexReferences(text, streaming) || findFormulas(text).length > 0);
 }

@@ -6,7 +6,7 @@ function identifier(value: string) {
   return value.replace(/[\t\n\r ]+/g, " ").trim().toLowerCase().toUpperCase();
 }
 
-function events(text: string) {
+export function markdownEvents(text: string) {
   return postprocess(parse().document().write(preprocess()(text, undefined, true)));
 }
 
@@ -14,7 +14,7 @@ export function markdownReferences(text: string): Reference[] {
   if (!text.includes("]:")) return [];
   const references: Reference[] = [];
   let entry: Reference | undefined;
-  for (const [action, token] of events(text)) {
+  for (const [action, token] of markdownEvents(text)) {
     if (action === "enter" && token.type === "definition") entry = { label: "", destination: "" };
     if (!entry) continue;
     const value = () => text.slice(token.start.offset, token.end.offset);
@@ -49,7 +49,7 @@ export function inlineReferenceLinks(text: string, definitions?: readonly Refere
   const input = prefix + text;
   const stack: { label?: string; labelEnd?: number; reference?: string; inline?: boolean }[] = [];
   const edits: { start: number; end: number; value: string }[] = [];
-  for (const [action, token] of events(input)) {
+  for (const [action, token] of markdownEvents(input)) {
     if (token.type === "link" || token.type === "image") {
       if (action === "enter") stack.push({});
       else {

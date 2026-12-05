@@ -1,6 +1,6 @@
 {
   "name": "paseo-omni-reader",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "description": "Read LaTeX in live replies and preview Markdown, PDF, and Office files in Paseo.",
   "repository": {
     "type": "git",

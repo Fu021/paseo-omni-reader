@@ -6,6 +6,7 @@ import {
 import { copyText, Icon, Markdown, ScrollView, StreamedText, useToast } from "@getpaseo/plugin/client/ui";
 import { Image, Modal, Platform, Pressable, SafeAreaView, ScrollView as NativeScrollView, Text, View, useWindowDimensions, type LayoutChangeEvent, type TextStyle } from "react-native";
 import { formulaImageUri, formulasPerRequest, markdownKind, messageSchema, renderFormulas, type Formula, type FormulaImage } from "../shared/contracts";
+import { formatCodexReferences } from "../shared/codex-references";
 import { findFormulas, formulaKey, formulaTitlePattern, markdownParser } from "../shared/markdown-math";
 import { inlineMathMarker, inlineMathReferenceFontSize, readingBlocks, type ColumnAlignment, type InlineMath, type ReadingBlock } from "../shared/reading-blocks";
 import { inlineReferenceLinks } from "../shared/markdown-references";
@@ -33,7 +34,7 @@ export function registerAssistantReading(client: PluginClientContext): () => voi
   const removeTransformer = client.addTimelineTransformer({
     id: "assistant-math", query: { itemType: "assistant_message" },
     transform(input) {
-      if (shouldReplaceAssistant(input.item.text)) return assistantReplacement(input);
+      if (shouldReplaceAssistant(input.item.text, input.phase === "streaming")) return assistantReplacement(input);
     },
   });
   return () => {
@@ -303,11 +304,16 @@ function FormulaPreview({ selection, theme, copy, close }: {
   );
 }
 
-export const RichMarkdown = memo(function RichMarkdown({ text: authored, theme, compact, hostId, anchors }: {
-  text: string; theme: Theme; compact: boolean; hostId: string; anchors?: ReadonlyMap<string, () => void>;
+export const RichMarkdown = memo(function RichMarkdown({ text: authored, theme, compact, hostId, anchors, streaming }: {
+  text: string; theme: Theme; compact: boolean; hostId: string; anchors?: ReadonlyMap<string, () => void>; streaming?: boolean;
 }) {
-  const text = useMemo(() => inlineReferenceLinks(authored), [authored]);
   const { t } = useTranslation(messages);
+  const text = useMemo(() => formatCodexReferences(inlineReferenceLinks(authored), (kind, title) => {
+    if (kind === "visualization") return t("openVisualization", { title: title ?? "" });
+    if (kind === "chatResource") return title
+      ? t("namedChatResource", { title }) : t("chatResourceUnavailable");
+    return t(kind);
+  }, streaming), [authored, streaming, t]);
   const rpc = useRpc(renderFormulas);
   const settings = useSettings(readerSettings);
   const sizes = settings.status === "ready" ? settings.values : null;
@@ -454,7 +460,7 @@ function AssistantReader({ item, theme, layout, host, agentId, restored }:
   return (
     <>
       {plain ? <Markdown>{text}</Markdown>
-        : <RichMarkdown text={text} theme={theme} compact={layout.compact} hostId={host.id} />}
+        : <RichMarkdown text={text} theme={theme} compact={layout.compact} hostId={host.id} streaming={phase === "streaming"} />}
       <Pressable testID="omni-reply-mode" accessibilityRole="button" accessibilityLabel={label}
         hitSlop={4} onPress={() => setPlainOverride(!plain)} style={({ pressed }) => ({
           alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 4,

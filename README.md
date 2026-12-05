@@ -18,6 +18,8 @@ Omni Reader renders LaTeX as assistant replies stream and adds read-only documen
 
 Fenced code blocks in enhanced replies and rendered Markdown use syntax highlighting for languages such as Bash, PowerShell, Python, TypeScript, and Rust. Use `console` or `terminal` for shell transcripts. Very long blocks and blocks with unknown language labels display as plain text.
 
+Codex visualization references to workspace HTML files open through Paseo’s built-in HTML viewer. References to ChatGPT-only resources show a readable label and indicate where to view them. The original reply and Markdown source preserve the original references.
+
 Markdown supports in-document links and a numbered, read-only source view. Wide desktop and tablet panels open with the preview on the left and the source on the right. On phones and in narrow panels, select **Split preview and source** to show the preview above the source. An open split adapts as the panel resizes. Scroll either pane to move the other with it. A block’s source button briefly highlights its original lines and scrolls to them when they are outside the view. Select source text directly to copy it. The preview also shows YAML front matter and respects the author’s table alignment.
 
 Use **Find** or press `Ctrl+F` or `Cmd+F` while working in the Markdown panel. Find stays in the current view, marks the matching block in the preview and highlights the exact text in source. Search shows the current match and total, with options for case, whole words, and regular expressions. Press `Enter` or `Shift+Enter` to navigate and `Escape` to close. Search includes portions of the file you have yet to load.
