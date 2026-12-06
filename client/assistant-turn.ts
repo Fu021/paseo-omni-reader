@@ -2,6 +2,15 @@ import type { PluginTimelineTransformerContribution } from "@getpaseo/plugin/cli
 import { hasCodexReferences } from "../shared/codex-references";
 import { markdownKind } from "../shared/contracts";
 import { findFormulas } from "../shared/markdown-math";
+import type { ReplyToggleMode } from "../shared/reader-settings";
+
+export function assistantReplyView(mode: ReplyToggleMode, restored: boolean) {
+  return {
+    plain: mode !== "hidden" && restored,
+    showToggle: mode !== "hidden",
+    showLabel: mode === "full",
+  };
+}
 
 export function assistantReplyKey({ messageId, text }: { text: string; messageId?: string }): string {
   return messageId ? `id:${messageId}` : `text:${text}`;

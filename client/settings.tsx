@@ -1,7 +1,7 @@
 import { Fragment, useState } from "react";
 import { useSettings, useTranslation } from "@getpaseo/plugin/client";
 import { SettingsAction, SettingsCard, SettingsInput, SettingsSection, SettingsSelect } from "@getpaseo/plugin/client/ui";
-import { readerSettings } from "../shared/reader-settings";
+import { readerSettings, replyToggleMode, replyToggleModes } from "../shared/reader-settings";
 import { allowedShortcut, conflictingShortcut, defaultModifiers, keyboardShortcuts, modifierChoices, normalizeShortcut,
   type KeyboardShortcut, type ModifiedShortcut, type ReaderShortcuts } from "../shared/reader-shortcuts";
 import { messages } from "./messages";
@@ -9,6 +9,7 @@ import { messages } from "./messages";
 const sizeFields = ["inlineFormulaSize", "displayFormulaSize"] as const;
 const sizePresets = ["50", "70", "85", "90", "100", "115", "125", "135", "160", "180", "200"];
 const presetOptions = sizePresets.map((value) => ({ value, label: `${value}%` }));
+const replyToggleLabels = { full: "replyToggleFull", icon: "replyToggleIcon", hidden: "replyToggleHidden" } as const;
 const findActions = ["find", "closeFind", "nextMatch", "previousMatch"] as const;
 const zoomActions = ["zoomIn", "zoomOut", "resetZoom", "wheelZoom"] as const;
 const navigationActions = ["forcePan", "panUp", "panDown", "panLeft", "panRight", "scrollPageUp", "scrollPageDown", "closeCellMenu"] as const;
@@ -117,6 +118,23 @@ export function ReaderSettings() {
 
   return (
     <>
+    <SettingsSection title={t("readerSettings")}>
+      <SettingsCard>
+        <SettingsSelect label={t("replyToggleMode")} hint={t("replyToggleModeHint")} testID="omni-reply-toggle-mode"
+          value={ready ? settings.values.replyToggleMode : "full"}
+          options={replyToggleModes.map((value) => ({ value, label: t(replyToggleLabels[value]) }))}
+          disabled={disabled} onValueChange={(value) => {
+            if (!ready || settings.saving || value === settings.values.replyToggleMode) return;
+            const next = replyToggleMode.safeParse(value);
+            if (next.success) void settings.save({ ...settings.values, replyToggleMode: next.data }, settings.revision);
+          }} />
+        {error && (
+          <SettingsAction label={t("readerSettingsError")}
+            actionLabel={t(settings.status === "invalid" ? "resetFormulaSize" : "reloadFormulaSize")} disabled={settings.saving}
+            onPress={() => { void recover(); }} />
+        )}
+      </SettingsCard>
+    </SettingsSection>
     <SettingsSection title={t("formulaSettings")}>
       <SettingsCard>
         {sizeFields.map((field) => {
@@ -130,11 +148,6 @@ export function ReaderSettings() {
               }
             }} />;
         })}
-        {error && (
-          <SettingsAction label={t("readerSettingsError")}
-            actionLabel={t(settings.status === "invalid" ? "resetFormulaSize" : "reloadFormulaSize")} disabled={settings.saving}
-            onPress={() => { void recover(); }} />
-        )}
       </SettingsCard>
     </SettingsSection>
     <SettingsSection title={t("keyboardSettings")} info={t("keyboardSettingsHint")}>

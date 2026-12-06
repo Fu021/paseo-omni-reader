@@ -6,7 +6,7 @@
 
 Omni Reader renders LaTeX as assistant replies stream and adds read-only document previews to Paseo.
 
-![Paseo Omni Reader cover with an inline fraction, a formula table, a centered equation, and links to notes and a PDF](assets/cover-en.png)
+![Paseo assistant reply with rendered LaTeX and the three reply toggle modes](assets/cover-en.png)
 
 ## What you can read
 
@@ -15,6 +15,8 @@ Omni Reader renders LaTeX as assistant replies stream and adds read-only documen
 - **Continuous pages.** PDF and formatted Office pages stack vertically. At 100%, each entire page fits the preview with either its width or height filling the available space. Drag the zoom slider or enter a percentage from 25% to 400%. Hover over toolbar icons for labels. Scroll with the mouse wheel and drag to pan. Hold `Ctrl` or `⌘` while scrolling to zoom around the pointer. Press `+`, `-`, or `0` with the preview focused to zoom in, zoom out, or fit the page. The same keys work with `Ctrl` or `⌘` while the pointer is over the preview. With the preview focused, use the arrow keys to pan or `Page Up` and `Page Down` to scroll vertically. On native clients, pinch to zoom and pan with one finger.
 - **Excel worksheets.** Read sheets in a scrollable grid with row and column headings, workbook tabs, merged cells, and basic cell styling. Columns expand to fit their contents and long text wraps onto taller rows. The same desktop zoom and scrolling shortcuts work here, with `0` restoring 100%. Turn on **Pan worksheet** to drag in any direction, or drag with the middle mouse button. Pinch to zoom and drag with one finger on a phone.
 - **External editing.** In Paseo Desktop, **Open externally** opens the original file in the system’s default app when the workspace is on the local daemon. Browsers and remote desktop workspaces download a copy. On iOS and Android, the action hands a copy to the system share sheet. On Android builds where sharing is unavailable, use **Download** from Paseo’s file menu.
+
+Under **Reader → Reply view toggle**, choose **Icon and label** (default), **Icon only**, or **Hidden**. The icon retains its action label for screen readers and desktop hover. Hidden mode shows enhanced replies even if you previously restored the original view.
 
 Fenced code blocks in enhanced replies and rendered Markdown use syntax highlighting for languages such as Bash, PowerShell, Python, TypeScript, and Rust. Use `console` or `terminal` for shell transcripts. Very long blocks and blocks with unknown language labels display as plain text.
 

@@ -11,8 +11,8 @@ import { findFormulas, formulaKey, formulaTitlePattern, markdownParser } from ".
 import { inlineMathMarker, inlineMathReferenceFontSize, readingBlocks, type ColumnAlignment, type InlineMath, type ReadingBlock } from "../shared/reading-blocks";
 import { inlineReferenceLinks } from "../shared/markdown-references";
 import { readerSettings } from "../shared/reader-settings";
-import { Control, type Theme } from "./controls";
-import { assistantReplacement, assistantReplyKey, shouldReplaceAssistant } from "./assistant-turn";
+import { Control, useWebTitle, type Theme } from "./controls";
+import { assistantReplacement, assistantReplyKey, assistantReplyView, shouldReplaceAssistant } from "./assistant-turn";
 import { messages } from "./messages";
 import { NativeMarkdown } from "./native-markdown";
 import { useReaderNotice } from "./reader-notice";
@@ -445,11 +445,14 @@ export const RichMarkdown = memo(function RichMarkdown({ text: authored, theme, 
 function AssistantReader({ item, theme, layout, host, agentId, restored }:
   PluginTimelineItemProps<ReturnType<typeof messageSchema.parse>> & { restored: Set<string> }) {
   const { text, phase, messageId } = item.data;
+  const settings = useSettings(readerSettings);
+  const mode = settings.status === "ready" ? settings.values.replyToggleMode : "full";
   const replyKey = messageId || phase !== "streaming"
     ? JSON.stringify([host.id, agentId, assistantReplyKey({ text, messageId })])
     : null;
   const [plainOverride, setPlainOverride] = useState<boolean>();
-  const plain = plainOverride ?? (replyKey !== null && restored.has(replyKey));
+  const { plain, showToggle, showLabel } = assistantReplyView(mode,
+    plainOverride ?? (replyKey !== null && restored.has(replyKey)));
   useEffect(() => {
     if (replyKey === null || plainOverride === undefined) return;
     if (plainOverride) restored.add(replyKey);
@@ -457,19 +460,24 @@ function AssistantReader({ item, theme, layout, host, agentId, restored }:
   }, [plainOverride, replyKey, restored]);
   const { t } = useTranslation(messages);
   const label = t(plain ? "resumeRendering" : "restoreReply");
+  const hint = useWebTitle(showToggle ? label : undefined);
   return (
     <>
       {plain ? <Markdown>{text}</Markdown>
         : <RichMarkdown text={text} theme={theme} compact={layout.compact} hostId={host.id} streaming={phase === "streaming"} />}
-      <Pressable testID="omni-reply-mode" accessibilityRole="button" accessibilityLabel={label}
-        hitSlop={4} onPress={() => setPlainOverride(!plain)} style={({ pressed }) => ({
-          alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 4,
-          marginTop: 8, height: 28, paddingHorizontal: 4, borderRadius: 6,
-          backgroundColor: pressed ? theme.colors.surface2 : "transparent",
-        })}>
-        <Icon name={plain ? "Sigma" : "CodeXml"} size={14} color={theme.colors.foregroundMuted} />
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{label}</Text>
-      </Pressable>
+      {showToggle && (
+        <Pressable ref={hint} testID="omni-reply-mode" accessibilityRole="button" accessibilityLabel={label}
+          hitSlop={Platform.OS === "web" ? 4 : 8} onPress={() => setPlainOverride(!plain)}
+          style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({
+            alignSelf: "flex-start", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4,
+            maxWidth: "100%", marginTop: 8, marginBottom: -12, minHeight: 28, minWidth: 28, paddingHorizontal: 4, borderRadius: 6,
+            backgroundColor: pressed || hovered ? theme.colors.surface2 : "transparent",
+          })}>
+          <Icon name={showLabel ? (plain ? "Sigma" : "CodeXml") : (plain ? "Sparkles" : "Type")}
+            size={14} color={theme.colors.foregroundMuted} />
+          {showLabel && <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, flexShrink: 1 }}>{label}</Text>}
+        </Pressable>
+      )}
     </>
   );
 }

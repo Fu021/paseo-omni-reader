@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { strToU8, zipSync } from "fflate";
 import { findFormulas, formulaKey, markdownParser } from "../shared/markdown-math";
-import { assistantReplacement, shouldReplaceAssistant } from "../client/assistant-turn";
+import { assistantReplacement, assistantReplyView, shouldReplaceAssistant } from "../client/assistant-turn";
 import { messageSchema } from "../shared/contracts";
 import { readerSettings } from "../shared/reader-settings";
 import { allowedShortcut, conflictingShortcut, matchesModifier, matchesShortcut, normalizeShortcut } from "../shared/reader-shortcuts";
@@ -119,7 +119,7 @@ test("keeps one projected reply with the original text throughout streaming", ()
 });
 
 test("keeps independent whole percentages for both formula sizes", () => {
-  const defaults = { inlineFormulaSize: "100", displayFormulaSize: "100", shortcuts: {} };
+  const defaults = { inlineFormulaSize: "100", displayFormulaSize: "100", replyToggleMode: "full", shortcuts: {} };
   assert.deepEqual(readerSettings.schema.parse({}), defaults);
   for (const field of ["inlineFormulaSize", "displayFormulaSize"]) {
     for (const size of ["50", "101", "200"]) {
@@ -129,6 +129,27 @@ test("keeps independent whole percentages for both formula sizes", () => {
       assert.equal(readerSettings.schema.safeParse({ [field]: size }).success, false);
     }
   }
+});
+
+test("defaults existing reader settings to the full reply view toggle", () => {
+  const previous = { inlineFormulaSize: "115", displayFormulaSize: "85", shortcuts: { find: "F3" } };
+  assert.deepEqual(readerSettings.schema.parse(previous), { ...previous, replyToggleMode: "full" });
+  for (const mode of ["full", "icon", "hidden"] as const) {
+    assert.deepEqual(readerSettings.schema.parse({ ...previous, replyToggleMode: mode }),
+      { ...previous, replyToggleMode: mode });
+  }
+  assert.equal(readerSettings.schema.safeParse({ ...previous, replyToggleMode: "unknown" }).success, false);
+});
+
+test("shows enhanced replies while the toggle is hidden and retains per-reply view choices", () => {
+  for (const mode of ["full", "icon"] as const) {
+    assert.deepEqual(assistantReplyView(mode, false), { plain: false, showToggle: true, showLabel: mode === "full" });
+    assert.deepEqual(assistantReplyView(mode, true), { plain: true, showToggle: true, showLabel: mode === "full" });
+  }
+  for (const restored of [false, true]) {
+    assert.deepEqual(assistantReplyView("hidden", restored), { plain: false, showToggle: false, showLabel: false });
+  }
+  assert.equal(shouldReplaceAssistant("A plain reply without any rich formatting."), false);
 });
 
 test("keeps existing reader bindings and supports independent overrides and disabling", () => {
