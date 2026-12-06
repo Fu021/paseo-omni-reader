@@ -7,8 +7,61 @@ import { inlineReferenceLinks } from "../shared/markdown-references";
 
 const marker = (type: string, payload: string) => `\uE200${type}\uE202${payload}\uE201`;
 const figure = (path: string, title?: string) => marker("visualize", JSON.stringify({ path, title, mode: "wide" }));
+const fileCitation = (path: string, purpose = "output") => `:codex-file-citation{path=${JSON.stringify(path)} purpose="${purpose}"}`;
 const format = (source: string, streaming?: boolean) => formatCodexReferences(source, (kind, title) =>
-  kind === "visualization" ? `打开可视化：${title}` : kind === "chatResource" ? `ChatGPT: ${title}` : kind, streaming);
+  kind === "visualization" ? `打开可视化：${title}` : kind === "chatResource" ? title ? `ChatGPT: ${title}` : "Open in ChatGPT" : kind, streaming);
+
+test("renders Codex file citations as Markdown links to workspace files", () => {
+  const slide = fileCitation("/workspace/组会01/交付/组会01_VGGT_MUSt3R_初稿.pptx").slice(1);
+  const worksheet = fileCitation(String.raw`C:\Work\Sheet #1 (draft).xlsx`, "source");
+  const documentation = String.raw`:codex-file-citation{purpose="source" path="/repo/a {b}| \"c\" $x$.md"}`;
+  const source = `已生成${slide}。See ${worksheet} and ${documentation}. 用 $x^2$。`;
+  assert.equal(shouldReplaceAssistant(slide), true);
+  assert.equal(shouldReplaceAssistant(source), true);
+  const output = format(source);
+  assert.deepEqual(findFormulas(output).map(({ tex }) => tex), ["x^2"]);
+  const links = markdownParser.parseInline(output, {})[0].children!
+    .flatMap((token, index, tokens) => token.type === "link_open" ? [[token.attrGet("href"), tokens[index + 1].content]] : []);
+  assert.deepEqual(links, [
+    ["/workspace/%E7%BB%84%E4%BC%9A01/%E4%BA%A4%E4%BB%98/%E7%BB%84%E4%BC%9A01_VGGT_MUSt3R_%E5%88%9D%E7%A8%BF.pptx", "组会01_VGGT_MUSt3R_初稿.pptx"],
+    ["C:/Work/Sheet%20%231%20(draft).xlsx", "Sheet #1 (draft).xlsx"],
+    ["/repo/a%20%7Bb%7D%7C%20%22c%22%20%24x%24.md", 'a {b}| "c" $x$.md'],
+  ]);
+  assert.match(markdownParser.render(format(`| Output |\n| --- |\n| ${documentation} |`)), /<td><a href="\/repo\//);
+});
+
+test("keeps file citation examples literal and suppresses incomplete streamed citations", () => {
+  const sample = fileCitation('/repo/a "b" {draft}.pptx');
+  for (let length = sample.indexOf("{") + 1; length < sample.length; length++) {
+    const source = `Created ${sample.slice(0, length)}`;
+    assert.equal(format(source, true), "Created ", source);
+    assert.equal(shouldReplaceAssistant(source, true), true);
+  }
+  const source = `1. ${sample}`;
+  const item = { type: "assistant_message", text: source, messageId: "output" } as const;
+  assert.equal(assistantReplacement({ item, phase: "complete" }).items[0].data.text, source);
+  for (const literal of [
+    `\`${sample}\``, `    ${sample}`, `~~~text\n${sample}\n~~~`,
+    `[${sample}](https://example.com)`, `\\${sample}`, `prefix-${sample.slice(1)}`,
+  ]) {
+    assert.equal(hasCodexReferences(literal), false, literal);
+    assert.equal(format(literal), literal);
+  }
+  assert.equal(format(`Created ${sample.slice(0, -1)}`), "Created referenceUnavailable");
+});
+
+test("falls back for unsupported or malformed Codex file citation targets", () => {
+  for (const target of [
+    "https://example.com/report.pptx", "javascript:alert(1)", "file://remote/report.pptx",
+    "//remote/report.pptx", "paseo://app//remote/report.pptx", "/repo/date\nreport.pptx", "../report.pptx", "/repo/",
+  ]) {
+    assert.equal(format(fileCitation(target)), "referenceUnavailable", target);
+  }
+  assert.equal(format(String.raw`:codex-file-citation{path="/repo/\Q.pptx" purpose="output"}`), "referenceUnavailable");
+  assert.equal(format(':codex-file-citation{path="/repo/a.md" path="/repo/b.md"}'), "referenceUnavailable");
+  assert.equal(format(':codex-file-citation{path="artifact:123" mode="live" purpose="output"}'), "Open in ChatGPT");
+  assert.match(markdownParser.render(format(`!${fileCitation("/repo/report.pdf")}`)), /<a href="\/repo\/report\.pdf">/);
+});
 
 test("opens visualizations from raw paths and Paseo-linked payloads through the host's Markdown links", () => {
   for (const [path, href] of [

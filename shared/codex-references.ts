@@ -4,6 +4,10 @@ import { inlineReferenceLinks, markdownEvents } from "./markdown-references";
 const referenceOpener = "\uE200";
 const completeReference = /\uE200([a-z][a-z0-9_-]{0,63})(?:\uE202([^\uE200\uE201\r\n]{0,8192}))?\uE201/g;
 const trailingReference = /\uE200([a-z][a-z0-9_-]{0,63})?(?:\uE202[^\uE200\uE201\r\n]{0,8192})?$/;
+const fileCitationName = "codex-file-citation";
+const fileCitationOpener = /:?codex-file-citation\{/g;
+const fileCitationBody = /^((?:[^"{}\r\n]|"(?:[^"\\\r\n]|\\[^\r\n])*")*)(\}|(?:"(?:[^"\\\r\n]|\\[^\r\n])*\\?)?$)/;
+const fileCitationAttribute = /[ \t]*([a-z][\w-]*)[ \t]*=[ \t]*("(?:[^"\\\r\n]|\\[^\r\n])*")(?=[ \t]|$)/gy;
 const resourceScheme = /(?:project-file|library-file|visualize|sandbox|person)\\?:/;
 const pageResource = /^(?:(?:audio|video|file):)?(?:project-file|library-file):[\w.-]+(?:#display=(?:minimal|full))?$|^visualize:[\w.-]+$/;
 const sandboxResource = /^sandbox:\/mnt\/data\/[^?#]+$/;
@@ -14,11 +18,18 @@ const opaqueTokens = new Set(["codeFenced", "codeIndented", "codeText", "htmlFlo
 type LabelKind = "visualization" | "sourceUnavailable" | "referenceUnavailable" | "chatResource";
 type Label = (kind: LabelKind, title?: string) => string;
 type Range = { start: number; end: number };
-type Reference = Range & { kind: "marker" | "resource"; name: string; payload?: string; pending?: boolean };
+type Reference = Range & (
+  { kind: "marker"; name: string; payload?: string; pending?: boolean } |
+  { kind: "resource"; name: string } |
+  { kind: "file"; payload: string; pending?: boolean }
+);
+
+function mayHaveReferences(source: string): boolean {
+  return source.includes(referenceOpener) || source.includes(fileCitationName) || resourceScheme.test(source);
+}
 
 function findReferences(source: string, streaming: boolean): Reference[] {
-  const hasMarker = source.includes(referenceOpener);
-  if (!hasMarker && !resourceScheme.test(source)) return [];
+  if (!mayHaveReferences(source)) return [];
   const protectedRanges: Range[] = [];
   const references: Reference[] = [];
   const links: { range: Range; href?: string; label?: string; title?: string }[] = [];
@@ -48,22 +59,31 @@ function findReferences(source: string, streaming: boolean): Reference[] {
       }
     }
   }
-  if (hasMarker) {
-    const markers: Reference[] = Array.from(source.matchAll(completeReference), (match) => ({
-      kind: "marker", start: match.index, end: match.index + match[0].length, name: match[1], payload: match[2],
-    }));
-    const tail = trailingReference.exec(source);
-    if (tail && (streaming || tail[0].includes("\uE202"))) {
-      markers.push({ kind: "marker", start: tail.index, end: source.length, name: tail[1] ?? "", pending: streaming });
+  const directives: Reference[] = Array.from(source.matchAll(completeReference), (match) => ({
+    kind: "marker", start: match.index, end: match.index + match[0].length, name: match[1], payload: match[2],
+  }));
+  const tail = trailingReference.exec(source);
+  if (tail && (streaming || tail[0].includes("\uE202"))) {
+    directives.push({ kind: "marker", start: tail.index, end: source.length, name: tail[1] ?? "", pending: streaming });
+  }
+  for (const opener of source.matchAll(fileCitationOpener)) {
+    if (/[\w:/\\-]/.test(source[opener.index - 1] ?? "")) continue;
+    const bodyStart = opener.index + opener[0].length;
+    const body = fileCitationBody.exec(source.slice(bodyStart, bodyStart + 8192));
+    if (!body) continue;
+    const end = bodyStart + body[0].length;
+    const complete = body[2] === "}";
+    if (complete || end === source.length) {
+      directives.push({ kind: "file", start: opener.index, end, payload: complete ? body[1] : "", pending: !complete && streaming });
     }
-    let rangeIndex = 0;
-    let protectedUntil = 0;
-    for (const marker of markers) {
-      while (protectedRanges[rangeIndex]?.start <= marker.start) {
-        protectedUntil = Math.max(protectedUntil, protectedRanges[rangeIndex++].end);
-      }
-      if (marker.start >= protectedUntil) references.push(marker);
+  }
+  let rangeIndex = 0;
+  let protectedUntil = 0;
+  for (const directive of directives.sort((first, second) => first.start - second.start)) {
+    while (protectedRanges[rangeIndex]?.start <= directive.start) {
+      protectedUntil = Math.max(protectedUntil, protectedRanges[rangeIndex++].end);
     }
+    if (directive.start >= protectedUntil) references.push(directive);
   }
   return references.sort((first, second) => first.start - second.start || second.end - first.end);
 }
@@ -110,17 +130,46 @@ function escapeText(text: string): string {
     /[[\]()]/.test(character) ? `&#${character.charCodeAt(0)};` : `\\${character}`);
 }
 
+function fileCitationAttributes(payload: string): Map<string, string> | undefined {
+  const attributes = new Map<string, string>();
+  const text = payload.trim();
+  let end = 0;
+  for (const [attribute, name, value] of text.matchAll(fileCitationAttribute)) {
+    if (attributes.has(name)) return;
+    attributes.set(name, JSON.parse(value));
+    end += attribute.length;
+  }
+  if (end === text.length) return attributes;
+}
+
+function fileLink(path: string, title: string): string {
+  const href = path.split("/").map((part, index) =>
+    index === 0 && /^[A-Za-z]:$/.test(part) ? part : encodeURIComponent(part)).join("/");
+  return `[${escapeText(title)}](<${href}>)`;
+}
+
 function renderReference(reference: Reference, label: Label): string {
-  if (reference.pending) return "";
+  if ("pending" in reference && reference.pending) return "";
   if (reference.kind === "resource") return escapeText(label("chatResource", reference.name));
+  if (reference.kind === "file") {
+    try {
+      const attributes = fileCitationAttributes(reference.payload);
+      const target = attributes?.get("path");
+      if (target && attributes?.get("mode") === "live") return escapeText(label("chatResource"));
+      const path = target && pathFromPayload(target);
+      const title = path && path.split("/").at(-1);
+      if (path && title) return fileLink(path, title);
+    } catch {
+      return escapeText(label("referenceUnavailable"));
+    }
+    return escapeText(label("referenceUnavailable"));
+  }
   if (reference.name === "cite") return escapeText(label("sourceUnavailable"));
   if (reference.name === "visualize") {
     const figure = visualizationPath(reference.payload);
     if (figure) {
       try {
-        const href = figure.path.split("/").map((part, index) =>
-          index === 0 && /^[A-Za-z]:$/.test(part) ? part : encodeURIComponent(part)).join("/");
-        return `[${escapeText(label("visualization", figure.title))}](<${href}>)`;
+        return fileLink(figure.path, label("visualization", figure.title));
       } catch {
         return escapeText(label("referenceUnavailable"));
       }
@@ -130,7 +179,7 @@ function renderReference(reference: Reference, label: Label): string {
 }
 
 export function hasCodexReferences(source: string, streaming = false): boolean {
-  if (!source.includes(referenceOpener) && !resourceScheme.test(source)) return false;
+  if (!mayHaveReferences(source)) return false;
   return findReferences(inlineReferenceLinks(source), streaming).length > 0;
 }
 
